@@ -81,9 +81,9 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 1. **Verified Dataset (`dataset/build_varmaan_dataset.py`):**
    - Condenses resolved [`SWE-bench/SWE-smith-trajectories`](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories) into Mistral Tekken multi-turn tool traces (initial exploration, edit steps, final test check).
    - Mixes execution-verified problems from `bigcode/bigcodebench`, `open-r1/verifiable-coding-problems-python`, `PrimeIntellect/verifiable-coding-problems`, and `deepmind/code_contests`.
-2. **Stage 1 — QLoRA SFT (`training/train_varmaan.py`):**
+2. **Stage 1: QLoRA SFT (`training/train_varmaan.py`):**
    - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` distributed across dual T4 GPUs (`fp16`), rank `r=32`, `use_rslora=True`, `neftune_noise_alpha=5.0`, assistant-only loss (`-100` prompt/tool masking), 1 epoch (`120` steps).
-3. **Stage 2 — Sandboxed GRPO (`RLVR`):**
+3. **Stage 2: Sandboxed GRPO (`RLVR`):**
    - Multi-part verifier scoring Tekken tool formatting, `ast.parse` / `node --check`, and subprocess test execution (`20` steps with adaptive checkpoints).
 
 ---
