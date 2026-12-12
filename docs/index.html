@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>Varmaan-24B — Open-Weight Agentic Coding Runtime</title>
+  <title>Varmaan 24B - Coding Agent &amp; Studio</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
+  <link rel="shortcut icon" href="favicon.svg"/>
   <style>
     :root {
       --bg: #0c0d0f;
@@ -11,13 +13,11 @@
       --surface-hi: #1b1e24;
       --border: #262932;
       --text: #eceef2;
-      --muted: #98a0ae;
+      --muted: #9aa2b0;
       --accent: #ea8c3c;
-      --accent-dim: rgba(234, 140, 60, 0.14);
       --ok: #34d399;
-      --serif: Georgia, "Times New Roman", serif;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+      --mono: "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -27,38 +27,36 @@
     .grid-bg {
       position: fixed; inset: 0; pointer-events: none; z-index: 0;
       background-image:
-        radial-gradient(circle at 82% 16%, rgba(234, 140, 60, 0.12), transparent 36%),
-        linear-gradient(to right, rgba(255,255,255,0.028) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255,255,255,0.028) 1px, transparent 1px);
+        radial-gradient(circle at 82% 16%, rgba(234, 140, 60, 0.1), transparent 36%),
+        linear-gradient(to right, rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.025) 1px, transparent 1px);
       background-size: 100% 100%, 36px 36px, 36px 36px;
     }
     .container { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 28px 24px 72px; }
 
-    /* Top bar */
     nav {
       display: flex; align-items: center; justify-content: space-between;
-      padding-bottom: 24px; border-bottom: 1px solid var(--border);
+      padding-bottom: 22px; border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.2px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15.5px; }
     .nav-links { display: flex; align-items: center; gap: 18px; font-size: 13.5px; color: var(--muted); }
     .nav-links a { color: inherit; text-decoration: none; transition: color 0.15s; }
     .nav-links a:hover { color: var(--text); }
     .tag-pill {
-      padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border);
-      background: var(--surface); font-family: var(--mono); font-size: 11.5px; color: var(--accent);
+      padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface); font-family: var(--sans); font-size: 12px; font-weight: 500; color: var(--muted);
     }
 
-    /* Hero + Floating Small Cards */
     .hero {
-      display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 36px; align-items: center;
-      padding: 54px 0 42px;
+      display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; align-items: center;
+      padding: 50px 0 40px;
     }
     h1 {
-      font-family: var(--serif); font-size: clamp(36px, 5vw, 56px); font-weight: 400;
-      line-height: 1.08; letter-spacing: -0.9px; margin: 0 0 18px;
+      font-family: var(--sans); font-size: clamp(34px, 4.6vw, 50px); font-weight: 700;
+      line-height: 1.12; letter-spacing: -1.1px; margin: 0 0 16px;
     }
     h1 span { color: var(--accent); }
-    .lead { color: var(--muted); font-size: 17px; max-width: 540px; margin: 0 0 26px; }
+    .lead { color: var(--muted); font-size: 16.5px; max-width: 520px; margin: 0 0 26px; }
     .cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
     .btn {
       display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px;
@@ -70,21 +68,19 @@
     .btn-ghost { background: var(--surface); color: var(--text); }
     .btn-ghost:hover { background: var(--surface-hi); border-color: #3a3f4d; }
 
-    /* Floating cluster */
     .float-stage {
-      position: relative; min-height: 310px; display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-content: center;
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-content: center;
     }
     .fcard {
-      background: rgba(20, 22, 26, 0.92); backdrop-filter: blur(8px);
-      border: 1px solid var(--border); border-radius: 14px; padding: 15px 16px;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+      background: rgba(20, 22, 26, 0.94);
+      border: 1px solid var(--border); border-radius: 13px; padding: 15px 16px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
       transition: border-color 0.2s, box-shadow 0.2s;
     }
-    .fcard:hover { border-color: rgba(234, 140, 60, 0.55); box-shadow: 0 18px 42px rgba(234, 140, 60, 0.08); }
-    .fcard .kicker { font-family: var(--mono); font-size: 10.5px; color: var(--accent); letter-spacing: 0.7px; margin-bottom: 6px; display: block; }
-    .fcard strong { display: block; font-size: 14.5px; margin-bottom: 4px; }
-    .fcard small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
+    .fcard:hover { border-color: rgba(234, 140, 60, 0.55); box-shadow: 0 16px 38px rgba(234, 140, 60, 0.08); }
+    .fcard .card-label { font-size: 12px; font-weight: 600; color: var(--accent); margin-bottom: 5px; display: block; }
+    .fcard strong { display: block; font-size: 15px; font-weight: 600; margin-bottom: 4px; letter-spacing: -0.2px; }
+    .fcard small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.42; }
     .fa { animation: floatCardA 5.2s ease-in-out infinite; }
     .fb { animation: floatCardB 5.8s ease-in-out infinite; }
     .fc { animation: floatCardA 6.2s ease-in-out infinite; animation-delay: 0.9s; }
@@ -96,10 +92,9 @@
     @keyframes floatCardB { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(5px); } }
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
-    /* Interactive Code Panel */
     .panel {
-      margin-top: 26px; background: var(--surface); border: 1px solid var(--border);
-      border-radius: 16px; overflow: hidden;
+      margin-top: 24px; background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; overflow: hidden;
     }
     .tab-bar {
       display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
@@ -108,43 +103,41 @@
     .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
     .tab {
       background: transparent; border: 1px solid transparent; color: var(--muted);
-      padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
     }
     .tab.active { background: var(--surface-hi); color: var(--text); border-color: var(--border); }
     .copy-btn {
       background: var(--surface-hi); border: 1px solid var(--border); color: var(--text);
-      border-radius: 8px; padding: 5px 11px; font-size: 12px; font-family: var(--mono); cursor: pointer;
+      border-radius: 8px; padding: 5px 12px; font-size: 12.5px; cursor: pointer;
     }
     pre {
       margin: 0; padding: 18px 20px; overflow-x: auto; font-family: var(--mono);
       font-size: 13px; color: #d8dce4; line-height: 1.65;
     }
 
-    /* Four Mini Feature Cards */
-    .section-head { margin: 54px 0 18px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .section-head { margin: 52px 0 18px; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
     .section-head h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.3px; }
-    .section-head span { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+    .section-head span { font-size: 13px; color: var(--muted); }
     .mini-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
     .mini-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 16px;
       transition: transform 0.2s ease, border-color 0.2s ease;
     }
     .mini-card:hover { transform: translateY(-4px); border-color: rgba(234, 140, 60, 0.45); }
-    .mini-card h3 { margin: 8px 0 6px; font-size: 14.5px; }
+    .mini-card h3 { margin: 10px 0 6px; font-size: 15px; font-weight: 600; }
     .mini-card p { margin: 0; font-size: 13px; color: var(--muted); }
 
-    /* Benchmarks Table */
     table {
       width: 100%; border-collapse: collapse; background: var(--surface);
-      border: 1px solid var(--border); border-radius: 14px; overflow: hidden; font-size: 13.5px;
+      border: 1px solid var(--border); border-radius: 13px; overflow: hidden; font-size: 13.5px;
     }
     th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; background: #101215; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+    th { color: var(--muted); font-weight: 600; background: #101215; font-size: 12.5px; }
     tr:last-child td { border-bottom: 0; }
-    .mono-val { font-family: var(--mono); }
+    .num-col { font-family: var(--mono); }
 
     footer {
-      margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border);
+      margin-top: 52px; padding-top: 20px; border-top: 1px solid var(--border);
       display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 12.5px; color: var(--muted);
     }
     @media (max-width: 880px) {
@@ -162,62 +155,58 @@
   <div class="container">
     <nav>
       <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true">
-          <rect width="64" height="64" rx="16" fill="#18191d" stroke="#2c2e35"/>
-          <path d="M14 16L32 49L50 16" fill="none" stroke="#ea8c3c" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M23.5 16L32 31.5L40.5 16" fill="none" stroke="#eceef2" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
+        <img src="favicon.svg" alt="Varmaan logo" width="24" height="24" style="border-radius:6px;"/>
         <span>Varmaan</span>
       </div>
       <div class="nav-links">
         <a href="#quickstart">Quickstart</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#benchmarks">Benchmarks</a>
+        <a href="#architecture">Components</a>
+        <a href="#benchmarks">Evaluations</a>
         <span class="tag-pill">Apache-2.0 · v0.2.0</span>
       </div>
     </nav>
 
     <section class="hero">
       <div>
-        <h1>Open-weight <span>agentic coding</span> built cleanly.</h1>
+        <h1>Agentic coding tools for <span>Varmaan 24B</span>.</h1>
         <p class="lead">
-          Fine-tuned on <strong>Devstral-Small-2507 (24B)</strong> with verified SWE-smith tool trajectories,
-          sandboxed GRPO rewards, SSRF-hardened web lookup, and a zero-dependency local Studio.
+          Post-trained on Devstral-Small-2507 using condensed SWE-smith tool traces,
+          sandboxed GRPO verification, live docs search, and a local browser Studio.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quickstart">Install &amp; Run</a>
           <a class="btn btn-ghost" href="../MODEL_CARD.md">Model Card</a>
-          <a class="btn btn-ghost" href="../weights/README.md">Download Weights</a>
+          <a class="btn btn-ghost" href="../weights/README.md">Get Weights</a>
         </div>
       </div>
 
       <div class="float-stage">
         <div class="fcard fa">
-          <span class="kicker">BASE MODEL</span>
+          <span class="card-label">Base weights</span>
           <strong>Devstral-Small-2507</strong>
-          <small>24B Mistral Tekken tool schema · 4-bit QLoRA r=32 rsLoRA</small>
+          <small>24B Mistral Tekken format with 4-bit QLoRA (r=32)</small>
         </div>
         <div class="fcard fb">
-          <span class="kicker">OBSERVATION CAP</span>
+          <span class="card-label">Context budget</span>
           <strong>150 lines / 4,000 chars</strong>
-          <small>Shared identically between training traces &amp; live runtime</small>
+          <small>Identical output cap during training and live tool calls</small>
         </div>
         <div class="fcard fc">
-          <span class="kicker">WEB &amp; DOCS</span>
-          <strong>SSRF &amp; Redirect Guard</strong>
-          <small>StackOverflow, GitHub, PyPI, Wikipedia + docs extraction</small>
+          <span class="card-label">Live lookup</span>
+          <strong>Web search &amp; docs</strong>
+          <small>StackOverflow, GitHub, PyPI, Wikipedia with redirect checks</small>
         </div>
         <div class="fcard fd">
-          <span class="kicker">VERIFICATION</span>
-          <strong>Subprocess Test Loop</strong>
-          <small>Secret-stripped sandbox verifying edits before exit</small>
+          <span class="card-label">Test runner</span>
+          <strong>Isolated sandbox</strong>
+          <small>Workspace-locked edits verified before ending turns</small>
         </div>
         <div class="fcard wide fa">
           <div>
-            <span class="kicker">REPOSITORY SUITE</span>
-            <strong><span class="pulse-ok"></span>18/18 Security, Agent &amp; Studio Tests Passing</strong>
+            <span class="card-label">Test coverage</span>
+            <strong><span class="pulse-ok"></span>18 unit and security tests passing</strong>
           </div>
-          <span class="tag-pill">Zero stdlib deps</span>
+          <span class="tag-pill">Python 3.11+ stdlib</span>
         </div>
       </div>
     </section>
@@ -236,29 +225,29 @@
     </section>
 
     <div id="architecture" class="section-head">
-      <h2>Core Components</h2>
+      <h2>Repository modules</h2>
       <span>Python 3.11+ · Apache 2.0</span>
     </div>
     <section class="mini-grid">
       <div class="mini-card">
         <span class="tag-pill">varmaan_agent</span>
-        <h3>Autonomous Loop</h3>
-        <p>Targeted repo map, unique patch enforcement, test-after-edit check, and XML/Tekken dual parsing.</p>
+        <h3>Agent loop</h3>
+        <p>Repo index, exact patch matching, test-after-edit enforcement, and XML/Tekken fallback.</p>
       </div>
       <div class="mini-card">
         <span class="tag-pill">web_tools</span>
-        <h3>Live Docs Fetch</h3>
-        <p>Blocks loopback, cloud metadata, octal/integer IPs, and unsafe HTTP 3xx redirect hops.</p>
+        <h3>Docs &amp; web fetch</h3>
+        <p>Blocks private IPs, metadata hosts, numeric IP bypasses, and unsafe HTTP redirects.</p>
       </div>
       <div class="mini-card">
         <span class="tag-pill">training</span>
-        <h3>T4 x2 SFT + GRPO</h3>
-        <p>Assistant-only SFT followed by syntax- and execution-rewarded GRPO rollouts.</p>
+        <h3>SFT + GRPO</h3>
+        <p>Assistant-masked SFT followed by execution-checked GRPO on dual T4 GPUs.</p>
       </div>
       <div class="mini-card">
         <span class="tag-pill">studio_server</span>
-        <h3>Hardened Web UI</h3>
-        <p>Real Ollama &amp; Cloud Beta backends, SSE streaming, Memory Graph, and rolling 5/24h IP+cookie quota.</p>
+        <h3>Browser Studio</h3>
+        <p>Ollama and Cloud Beta backends, SSE streaming, Memory Graph, and 5/24h rolling quota.</p>
       </div>
     </section>
 
@@ -269,51 +258,51 @@
     <table>
       <thead>
         <tr>
-          <th>Suite</th>
+          <th>Benchmark</th>
           <th>Base Devstral-24B</th>
           <th>Varmaan-24B (v18)</th>
-          <th>Evaluation Focus</th>
+          <th>Scope</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td>HumanEval (40 tasks)</td>
-          <td class="mono-val">40/40 (100.0%)</td>
-          <td class="mono-val">Pending v18 eval</td>
-          <td>Python function synthesis</td>
+          <td class="num-col">40/40 (100.0%)</td>
+          <td class="num-col">Pending v18 eval</td>
+          <td>Python function generation</td>
         </tr>
         <tr>
           <td>Frontend Canvas UI (5 checks)</td>
-          <td class="mono-val">5/5 (100.0%)</td>
-          <td class="mono-val">Pending v18 eval</td>
-          <td>Interactive DOM + syntax checks</td>
+          <td class="num-col">5/5 (100.0%)</td>
+          <td class="num-col">Pending v18 eval</td>
+          <td>DOM structure and syntax check</td>
         </tr>
         <tr>
           <td>11-Task Category Suite</td>
-          <td class="mono-val">8/11 (72.7%)</td>
-          <td class="mono-val">Pending v18 eval</td>
-          <td>Bug Repair, Security, Multi-File</td>
+          <td class="num-col">8/11 (72.7%)</td>
+          <td class="num-col">Pending v18 eval</td>
+          <td>Bug repair, security, multi-file</td>
         </tr>
         <tr>
           <td>SWE-bench Lite Subset (10 tasks)</td>
-          <td class="mono-val">0/10 (0.0%)</td>
-          <td class="mono-val">Pending v18 eval</td>
-          <td>Real GitHub repo FAIL_TO_PASS</td>
+          <td class="num-col">0/10 (0.0%)</td>
+          <td class="num-col">Pending v18 eval</td>
+          <td>Repository FAIL_TO_PASS tests</td>
         </tr>
       </tbody>
     </table>
 
     <footer>
       <span>Varmaan · Built on Devstral-Small-2507 (Apache 2.0)</span>
-      <span>Run tests locally: <code style="color:var(--text);">python -B -m unittest discover -s tests -v</code></span>
+      <span>Verify locally: <code style="color:var(--text);">python -B -m unittest discover -s tests -v</code></span>
     </footer>
   </div>
 
   <script>
     const SNIPPETS = {
-      install: `git clone https://github.com/<Zeros-CodeXD>/varmaan.git\ncd varmaan && pip install -e .\n\n# Start Varmaan Studio (http://127.0.0.1:7860)\nvarmaan-studio --port 7860`,
-      weights: `# Once Varmaan-24B is published on Hugging Face Hub:\npip install -e ".[download]"\npython scripts/download_model.py --repo <ZerosCODEXD>/varmaan-devstral-24b --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
-      web: `# CLI agent with sandboxed command verification + live web search/docs fetch\nvarmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
+      install: `git clone https://github.com/<YOUR_USERNAME>/varmaan.git\ncd varmaan && pip install -e .\n\n# Start Varmaan Studio (http://127.0.0.1:7860)\nvarmaan-studio --port 7860`,
+      weights: `# Once Varmaan-24B is published on Hugging Face Hub:\npip install -e ".[download]"\npython scripts/download_model.py --repo <YOUR_HF_USERNAME>/varmaan-devstral-24b --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
+      web: `varmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
       docker: `docker build -t varmaan-studio .\ndocker run -p 7860:7860 \\\n  -e VARMAAN_BETA_BASE_URL="https://your-gpu-endpoint/v1" \\\n  -e VARMAAN_BETA_MODEL="varmaan-devstral-24b" \\\n  varmaan-studio`
     };
     let activeKey = "install";
@@ -334,6 +323,13 @@
         setTimeout(() => { copyBtn.textContent = "Copy"; }, 1200);
       } catch (_) {}
     };
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
+    document.addEventListener("keydown", (e) => {
+      const k = (e.key || "").toUpperCase();
+      if (e.key === "F12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "I" || k === "J" || k === "C")) || ((e.ctrlKey || e.metaKey) && k === "U")) {
+        e.preventDefault();
+      }
+    });
     renderTab();
   </script>
 </body>
