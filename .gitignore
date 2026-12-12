@@ -1,0 +1,34 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+.env
+
+# Training outputs, checkpoints, local trajectory captures, and large weights
+checkpoints/
+data/
+eval_out/
+eval_swe_out/
+trajectories/
+weights/*.safetensors
+weights/*.bin
+weights/*.pt
+weights/*.gguf
+weights/*.tar.gz
+weights/varmaan-*/
+!weights/README.md
+!weights/Modelfile.template
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
