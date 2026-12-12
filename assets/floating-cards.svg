@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 176" width="100%" role="img" aria-label="Varmaan Architecture Floating Cards">
   <defs>
     <style>
-      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .sans { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
       @keyframes bob1 { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-5px); } }
       @keyframes bob2 { 0%, 100% { transform: translateY(-3px); } 50% { transform: translateY(4px); } }
       @keyframes bob3 { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-5px); } }
@@ -19,44 +18,44 @@
   <g class="c1">
     <g transform="translate(8, 16)">
       <rect width="260" height="142" rx="14" fill="#151619" stroke="#282a30"/>
-      <text x="20" y="34" fill="#ea8c3c" font-size="11" letter-spacing="0.8" class="mono">01 · RUNTIME</text>
-      <text x="20" y="62" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">Repo Agent Loop</text>
-      <text x="20" y="88" fill="#9ca3af" font-size="12.5" class="sans">Target read, unique patch,</text>
-      <text x="20" y="106" fill="#9ca3af" font-size="12.5" class="sans">and subprocess test verify.</text>
-      <text x="20" y="128" fill="#71717a" font-size="11" class="mono">150 lines / 4,000 chars cap</text>
+      <text x="20" y="34" fill="#ea8c3c" font-size="12" font-weight="600" class="sans">Runtime</text>
+      <text x="20" y="61" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">Repo Agent Loop</text>
+      <text x="20" y="87" fill="#9ca3af" font-size="12.5" class="sans">Target read, unique patch,</text>
+      <text x="20" y="105" fill="#9ca3af" font-size="12.5" class="sans">and subprocess test verify.</text>
+      <text x="20" y="128" fill="#71717a" font-size="11.5" class="sans">150 lines / 4,000 chars cap</text>
     </g>
   </g>
 
   <g class="c2">
     <g transform="translate(288, 16)">
       <rect width="260" height="142" rx="14" fill="#151619" stroke="#282a30"/>
-      <text x="20" y="34" fill="#ea8c3c" font-size="11" letter-spacing="0.8" class="mono">02 · LIVE WEB</text>
-      <text x="20" y="62" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">SSRF-Hardened Fetch</text>
-      <text x="20" y="88" fill="#9ca3af" font-size="12.5" class="sans">Parallel SO, GitHub, PyPI,</text>
-      <text x="20" y="106" fill="#9ca3af" font-size="12.5" class="sans">and Wikipedia lookup + docs.</text>
-      <text x="20" y="128" fill="#71717a" font-size="11" class="mono">3xx redirect IP guard</text>
+      <text x="20" y="34" fill="#ea8c3c" font-size="12" font-weight="600" class="sans">Web Search</text>
+      <text x="20" y="61" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">SSRF-Safe Docs Fetch</text>
+      <text x="20" y="87" fill="#9ca3af" font-size="12.5" class="sans">StackOverflow, GitHub, PyPI,</text>
+      <text x="20" y="105" fill="#9ca3af" font-size="12.5" class="sans">and Wikipedia lookup + docs.</text>
+      <text x="20" y="128" fill="#71717a" font-size="11.5" class="sans">3xx redirect IP guard</text>
     </g>
   </g>
 
   <g class="c3">
     <g transform="translate(568, 16)">
       <rect width="260" height="142" rx="14" fill="#151619" stroke="#282a30"/>
-      <text x="20" y="34" fill="#ea8c3c" font-size="11" letter-spacing="0.8" class="mono">03 · ALIGNMENT</text>
-      <text x="20" y="62" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">T4 x2 QLoRA + GRPO</text>
-      <text x="20" y="88" fill="#9ca3af" font-size="12.5" class="sans">SWE-smith Tekken traces,</text>
-      <text x="20" y="106" fill="#9ca3af" font-size="12.5" class="sans">BigCodeBench, CodeContests.</text>
-      <text x="20" y="128" fill="#71717a" font-size="11" class="mono">r=32 rsLoRA · RLVR rewards</text>
+      <text x="20" y="34" fill="#ea8c3c" font-size="12" font-weight="600" class="sans">Training</text>
+      <text x="20" y="61" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">T4 x2 QLoRA + GRPO</text>
+      <text x="20" y="87" fill="#9ca3af" font-size="12.5" class="sans">SWE-smith Tekken traces,</text>
+      <text x="20" y="105" fill="#9ca3af" font-size="12.5" class="sans">BigCodeBench, CodeContests.</text>
+      <text x="20" y="128" fill="#71717a" font-size="11.5" class="sans">r=32 rsLoRA · RLVR rewards</text>
     </g>
   </g>
 
   <g class="c4">
     <g transform="translate(848, 16)">
       <rect width="264" height="142" rx="14" fill="#151619" stroke="#282a30"/>
-      <text x="20" y="34" fill="#ea8c3c" font-size="11" letter-spacing="0.8" class="mono">04 · STUDIO UI</text>
-      <text x="20" y="62" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">Zero-Mock Web App</text>
-      <text x="20" y="88" fill="#9ca3af" font-size="12.5" class="sans">SSE streaming, Memory Graph,</text>
-      <text x="20" y="106" fill="#9ca3af" font-size="12.5" class="sans">CSRF + 5/24h beta quota.</text>
-      <text x="20" y="128" fill="#71717a" font-size="11" class="mono">Ollama + Cloud Beta</text>
+      <text x="20" y="34" fill="#ea8c3c" font-size="12" font-weight="600" class="sans">Studio UI</text>
+      <text x="20" y="61" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">Live Web Interface</text>
+      <text x="20" y="87" fill="#9ca3af" font-size="12.5" class="sans">SSE streaming, Memory Graph,</text>
+      <text x="20" y="105" fill="#9ca3af" font-size="12.5" class="sans">CSRF + 5/24h beta quota.</text>
+      <text x="20" y="128" fill="#71717a" font-size="11.5" class="sans">Ollama + Cloud Beta</text>
     </g>
   </g>
 </svg>
