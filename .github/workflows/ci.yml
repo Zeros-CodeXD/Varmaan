@@ -21,15 +21,17 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Compile Python & validate notebooks/configs
+      - name: Compile Python & validate notebooks/SVGs/CLI
         run: |
           python -B -m compileall -q varmaan_agent dataset training benchmarks tests scripts
-          python -c "import json, pathlib; [json.loads(p.read_text(encoding='utf-8')) for p in pathlib.Path('.').rglob('*.ipynb')]"
+          python -c "import json, pathlib, xml.etree.ElementTree as ET; [json.loads(p.read_text(encoding='utf-8')) for p in pathlib.Path('.').rglob('*.ipynb')]; [ET.fromstring(pathlib.Path(s).read_text(encoding='utf-8')) for s in ('docs/favicon.svg','assets/hero-banner.svg','assets/floating-cards.svg')]"
+          python -B -m varmaan_agent.cli --help > /dev/null
+          python -B scripts/download_model.py --help > /dev/null
 
       - name: Run unit & Studio security tests
         run: |
           python -B -m unittest discover -s tests -v
 
-      - name: Run mock agent loop benchmark
+      - name: Run agent harness verification
         run: |
-          python -B benchmarks/run_bench.py --mock
+          python -B benchmarks/run_bench.py --self-test
