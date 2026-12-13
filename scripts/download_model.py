@@ -46,7 +46,7 @@ def download_from_kaggle(kernel_slug: str, out_dir: Path) -> Path:
             str(out_dir),
             "-o",
             "--file-pattern",
-            r"(export/|sft/final_adapter/|grpo/final_grpo_adapter/)",
+            r"(export/|dpo/final_dpo_adapter/|sft/final_adapter/|grpo/final_grpo_adapter/)",
         ],
         check=True,
     )

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "varmaan"
 version = "0.2.0"
-description = "Open-weight agentic software engineering model runtime, post-training pipeline, and Varmaan Studio UI."
+description = "Open-weight coding agent CLI, OpenAI-compatible runtime, and post-training pipeline."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.11"
@@ -36,7 +36,6 @@ cloud = [
 
 [project.scripts]
 varmaan = "varmaan_agent.cli:main"
-varmaan-studio = "varmaan_agent.studio_server:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
