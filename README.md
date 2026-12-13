@@ -24,7 +24,7 @@ It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output
 Core runtime tools, benchmarks, and Varmaan Studio require **Python 3.11+ standard library only** (zero mandatory `pip` dependencies).
 
 ```bash
-git clone https://github.com/<Zeros-CodeXD>/varmaan.git
+git clone https://github.com/Zeros-CodeXD/varmaan.git
 cd varmaan
 pip install -e .
 ```
@@ -87,16 +87,16 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 
 ---
 
-## Benchmarks
+## Benchmarks (Observed Kaggle `T4 x2` Runs)
 
-| Benchmark Suite | Base `Devstral-24B` (Observed) | `Varmaan-24B` (v18) | Notes |
+| Benchmark Suite | Base `Devstral-24B` (Observed) | `Varmaan-24B` (`v18` SFT) | Notes |
 |---|---:|---:|---|
-| HumanEval (40 tasks) | `40/40 (100.0%)` | *Running on Kaggle* | Single-pass Python execution |
-| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` | *Running on Kaggle* | Interactive HTML5 + `node --check` |
-| 11-Task Category Suite | `8/11 (72.7%)` | *Running on Kaggle* | Bug Repair, Algorithms, Security, Multi-File |
-| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` | *Running on Kaggle* | Real repository `FAIL_TO_PASS` patches |
+| HumanEval (40 tasks, `review=0`) | `40/40 (100.0%)` (`794.9s`) | `37/40 (92.5%)` (`986.7s`) | Single-pass Python execution (`#8, #26, #32` regression addressed in `v19`) |
+| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` (`4493` chars) | `5/5 (100.0%)` (`4162` chars) | Valid HTML5 Canvas + `node --check` |
+| 11-Task Category Suite | `9/11 (81.8%)` (`3720.6s`) | `5/11 (45.5%)` (`4858.7s`) | Varmaan faster on JS async/DSA (`5` vs `12` steps); `v19` DPO targets Python loop/security regressions |
+| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` (`7660.9s`) | `0/2` (Stopped @ 5h limit) | Zero `raw_no_tool_call` on Varmaan (`steps=16, tools=16`); full 10-task pass requires faster/longer quota |
 
-*(Baseline metrics recorded on Kaggle `T4 x2`. Run `notebooks_eval/Varmaan_Eval_Compare.ipynb` and `notebooks_swe/Varmaan_SWE_HumanEval.ipynb` to reproduce after training completes.)*
+*(Observed `v18` evaluation logs from `zerosg5/varmaan-devstral-base-vs-sft-comparison` and `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark` on Kaggle `T4 x2`. The `v19` gentle LoRA + offline DPO + 30% direct-code replay pipeline is staged in [`training/train_varmaan.py`](training/train_varmaan.py) and [`notebooks/Varmaan_Cloud_Train.ipynb`](notebooks/Varmaan_Cloud_Train.ipynb).)*
 
 ---
 

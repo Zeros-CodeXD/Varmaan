@@ -175,8 +175,8 @@
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quickstart">Install &amp; Run</a>
-          <a class="btn btn-ghost" id="modelCardLink" href="https://github.com/<YOUR_USERNAME>/varmaan/blob/main/MODEL_CARD.md" target="_blank" rel="noopener noreferrer">Model Card</a>
-          <a class="btn btn-ghost" id="weightsLink" href="https://github.com/<YOUR_USERNAME>/varmaan/blob/main/weights/README.md" target="_blank" rel="noopener noreferrer">Get Weights</a>
+          <a class="btn btn-ghost" id="modelCardLink" href="https://github.com/Zeros-CodeXD/varmaan/blob/main/MODEL_CARD.md" target="_blank" rel="noopener noreferrer">Model Card</a>
+          <a class="btn btn-ghost" id="weightsLink" href="https://github.com/Zeros-CodeXD/varmaan/blob/main/weights/README.md" target="_blank" rel="noopener noreferrer">Get Weights</a>
         </div>
       </div>
 
@@ -204,7 +204,7 @@
         <div class="fcard wide fa">
           <div>
             <span class="card-label">Test coverage</span>
-            <strong><span class="pulse-ok"></span>18 unit and security tests passing</strong>
+            <strong><span class="pulse-ok"></span>20 unit and security tests passing</strong>
           </div>
           <span class="tag-pill">Python 3.11+ stdlib</span>
         </div>
@@ -268,26 +268,26 @@
         <tr>
           <td>HumanEval (40 tasks)</td>
           <td class="num-col">40/40 (100.0%)</td>
-          <td class="num-col">Running on Kaggle</td>
-          <td>Python function generation</td>
+          <td class="num-col">37/40 (92.5%)</td>
+          <td>Single-pass Python execution (v18 SFT; v19 replay staged)</td>
         </tr>
         <tr>
           <td>Frontend Canvas UI (5 checks)</td>
           <td class="num-col">5/5 (100.0%)</td>
-          <td class="num-col">Running on Kaggle</td>
+          <td class="num-col">5/5 (100.0%)</td>
           <td>DOM structure and syntax check</td>
         </tr>
         <tr>
           <td>11-Task Category Suite</td>
-          <td class="num-col">8/11 (72.7%)</td>
-          <td class="num-col">Running on Kaggle</td>
-          <td>Bug repair, security, multi-file</td>
+          <td class="num-col">9/11 (81.8%)</td>
+          <td class="num-col">5/11 (45.5%)</td>
+          <td>Bug repair, DSA, security, multi-file (v18 SFT; v19 DPO targets Python gaps)</td>
         </tr>
         <tr>
           <td>SWE-bench Lite Subset (10 tasks)</td>
           <td class="num-col">0/10 (0.0%)</td>
-          <td class="num-col">Running on Kaggle</td>
-          <td>Repository FAIL_TO_PASS tests</td>
+          <td class="num-col">0/2 (Stopped @ 5h)</td>
+          <td>Tool loop stable (`steps=16`, zero `raw_no_tool_call`)</td>
         </tr>
       </tbody>
     </table>
@@ -300,7 +300,7 @@
 
   <script>
     const SNIPPETS = {
-      install: `git clone https://github.com/<YOUR_USERNAME>/varmaan.git\ncd varmaan && pip install -e .\n\n# Start Varmaan Studio (http://127.0.0.1:7860)\nvarmaan-studio --port 7860`,
+      install: `git clone https://github.com/Zeros-CodeXD/varmaan.git\ncd varmaan && pip install -e .\n\n# Start Varmaan Studio (http://127.0.0.1:7860)\nvarmaan-studio --port 7860`,
       weights: `# Pull trained v18 weights directly from Kaggle training output:\npython scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
       web: `varmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
       docker: `docker build -t varmaan-studio .\ndocker run -p 7860:7860 \\\n  -e VARMAAN_BETA_BASE_URL="https://your-gpu-endpoint/v1" \\\n  -e VARMAAN_BETA_MODEL="varmaan-devstral-24b" \\\n  varmaan-studio`
@@ -318,7 +318,7 @@
       if (mc) mc.href = `${baseBlob}/MODEL_CARD.md`;
       if (wt) wt.href = `${baseBlob}/weights/README.md`;
       Object.keys(SNIPPETS).forEach((k) => {
-        SNIPPETS[k] = SNIPPETS[k].replace(/<YOUR_USERNAME>/g, ghUser);
+        SNIPPETS[k] = SNIPPETS[k].replace(/Zeros-CodeXD/g, ghUser);
       });
     }
     document.querySelectorAll(".tab").forEach((btn) => {

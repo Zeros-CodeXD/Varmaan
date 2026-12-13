@@ -109,7 +109,13 @@ def preflight_check(output_dir: str | Path, dataset_path: str | Path, plan: dict
     return report
 
 
-def detect_hardware_plan(model_name: str, seq_len: int) -> dict[str, Any]:
+def detect_hardware_plan(
+    model_name: str,
+    seq_len: int,
+    lora_r: int | None = None,
+    lora_alpha: int | None = None,
+    use_rslora: bool = False,
+) -> dict[str, Any]:
     """Select Unsloth single-GPU (>=22GB) vs balanced multi-GPU 4-bit QLoRA (Kaggle T4 x2)."""
     gpu_count = 0
     vram_list: list[float] = []
@@ -143,6 +149,10 @@ def detect_hardware_plan(model_name: str, seq_len: int) -> dict[str, Any]:
         strategy = "cpu_dry_run_only"
         max_memory = None
 
+    resolved_r = lora_r if lora_r is not None else (
+        16 if (gpu_count >= 2 and ("30B" in model_name or "27B" in model_name) and max_single < 20.0) else 32
+    )
+    resolved_alpha = lora_alpha if lora_alpha is not None else resolved_r
     return {
         "model": model_name,
         "gpu_count": gpu_count,
@@ -151,7 +161,9 @@ def detect_hardware_plan(model_name: str, seq_len: int) -> dict[str, Any]:
         "max_seq_length": seq_len,
         "max_memory": max_memory,
         "gradient_checkpointing": True,
-        "lora_r": 16 if (gpu_count >= 2 and ("30B" in model_name or "27B" in model_name) and max_single < 20.0) else 32,
+        "lora_r": resolved_r,
+        "lora_alpha": resolved_alpha,
+        "use_rslora": bool(use_rslora),
     }
 
 
@@ -335,8 +347,8 @@ def _load_model_and_tokenizer(model_name: str, plan: dict[str, Any], adapter_pat
                 model,
                 r=plan["lora_r"],
                 target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
-                lora_alpha=plan["lora_r"] * 2,
-                use_rslora=True,
+                lora_alpha=plan.get("lora_alpha", plan["lora_r"]),
+                use_rslora=bool(plan.get("use_rslora", False)),
                 lora_dropout=0,
                 bias="none",
                 use_gradient_checkpointing="unsloth",
@@ -418,9 +430,9 @@ def _load_model_and_tokenizer(model_name: str, plan: dict[str, Any], adapter_pat
         )
         lora_cfg = LoraConfig(
             r=plan["lora_r"],
-            lora_alpha=plan["lora_r"] * 2,
-            use_rslora=True,
-            lora_dropout=0.05,
+            lora_alpha=plan.get("lora_alpha", plan["lora_r"]),
+            use_rslora=bool(plan.get("use_rslora", False)),
+            lora_dropout=0.0,
             bias="none",
             task_type="CAUSAL_LM",
             target_modules=target_modules,
@@ -758,12 +770,13 @@ def run_sft(args: argparse.Namespace, plan: dict[str, Any]) -> None:
         "optim": "paged_adamw_8bit",
         "gradient_checkpointing": True,
         "gradient_checkpointing_kwargs": {"use_reentrant": False},
-        "neftune_noise_alpha": 5.0,
         "lr_scheduler_type": "cosine",
         "warmup_ratio": 0.06,
         "remove_unused_columns": False,
         "report_to": "none",
     }
+    if float(getattr(args, "neftune_alpha", 0.0) or 0.0) > 0.0:
+        raw_cfg["neftune_noise_alpha"] = float(args.neftune_alpha)
     if use_hub:
         raw_cfg["push_to_hub"] = True
         raw_cfg["hub_model_id"] = args.hf_repo
@@ -895,6 +908,93 @@ def run_grpo(args: argparse.Namespace, plan: dict[str, Any]) -> None:
     trainer.save_model(str(out_dir / "final_grpo_adapter"))
 
 
+def run_dpo(args: argparse.Namespace, plan: dict[str, Any]) -> None:
+    """Offline execution-verified Preference Optimization (low-VRAM alternative to GRPO on T4 x2)."""
+    from datasets import Dataset  # type: ignore
+    from trl import DPOConfig, DPOTrainer  # type: ignore
+
+    dpo_path = Path(getattr(args, "dpo_dataset", None) or (Path(args.dataset).parent / "varmaan_dpo.jsonl"))
+    if not dpo_path.exists():
+        raise RuntimeError(f"DPO dataset not found at {dpo_path}; generate with --dpo-output first.")
+
+    sft_adapter = Path(args.output_dir) / "sft" / "final_adapter"
+    model, tokenizer = _load_model_and_tokenizer(
+        args.model,
+        plan,
+        adapter_path=sft_adapter if sft_adapter.exists() else None,
+    )
+
+    def _fmt(msgs: Any, add_gen: bool) -> str:
+        if isinstance(msgs, str):
+            return msgs
+        seq = _clean_messages(msgs) if not add_gen else _clean_messages(msgs)
+        try:
+            return str(tokenizer.apply_chat_template(seq, tokenize=False, add_generation_prompt=add_gen))
+        except Exception:
+            return "\n".join(f"{m['role']}: {m['content']}" for m in seq)
+
+    dpo_rows: list[dict[str, str]] = []
+    with dpo_path.open("r", encoding="utf-8") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            obj = json.loads(line)
+            prompt_txt = _fmt(obj.get("prompt") or [], add_gen=True)
+            chosen_msgs = obj.get("chosen") or []
+            rejected_msgs = obj.get("rejected") or []
+            chosen_txt = str(chosen_msgs[0].get("content", "") if isinstance(chosen_msgs, list) and chosen_msgs else chosen_msgs).strip()
+            rejected_txt = str(rejected_msgs[0].get("content", "") if isinstance(rejected_msgs, list) and rejected_msgs else rejected_msgs).strip()
+            if prompt_txt and chosen_txt and rejected_txt and chosen_txt != rejected_txt:
+                dpo_rows.append({"prompt": prompt_txt, "chosen": chosen_txt, "rejected": rejected_txt})
+
+    if not dpo_rows:
+        raise RuntimeError(f"No valid (chosen, rejected) pairs found in {dpo_path}")
+
+    ds = Dataset.from_list(dpo_rows)
+    out_dir = Path(args.output_dir) / "dpo"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dpo_steps = args.max_steps if args.max_steps > 0 else min(60, max(10, len(dpo_rows) // max(1, args.grad_accum)))
+    dpo_save_every = max(5, min(20, dpo_steps // 2))
+    use_hub = bool(getattr(args, "push_hub_checkpoints", False) and os.getenv("HF_TOKEN") and getattr(args, "hf_repo", None))
+    raw_cfg = {
+        "output_dir": str(out_dir),
+        "learning_rate": min(float(args.lr), 5e-6),
+        "beta": 0.1,
+        "per_device_train_batch_size": 1,
+        "gradient_accumulation_steps": args.grad_accum,
+        "max_length": min(int(plan["max_seq_length"]), 1536),
+        "max_prompt_length": 768,
+        "max_grad_norm": 0.5,
+        "optim": "paged_adamw_8bit",
+        "gradient_checkpointing": True,
+        "gradient_checkpointing_kwargs": {"use_reentrant": False},
+        "max_steps": dpo_steps,
+        "save_steps": dpo_save_every,
+        "save_total_limit": 2,
+        "fp16": "qwen3.8" not in args.model.lower() and "qwen3.5" not in args.model.lower(),
+        "bf16": False,
+        "logging_steps": 5,
+        "remove_unused_columns": False,
+        "report_to": "none",
+    }
+    if use_hub:
+        raw_cfg["push_to_hub"] = True
+        raw_cfg["hub_model_id"] = f"{args.hf_repo}-dpo"
+        raw_cfg["hub_strategy"] = "checkpoint"
+
+    cfg = DPOConfig(**_filter_kwargs(DPOConfig, raw_cfg))
+    trainer_kw = _filter_kwargs(
+        DPOTrainer,
+        {"model": model, "ref_model": None, "processing_class": tokenizer, "tokenizer": tokenizer, "train_dataset": ds, "args": cfg},
+    )
+    SafeDPOTrainer = _wrap_device_safe_trainer(DPOTrainer, use_base_trainer_loss=True)
+    trainer = SafeDPOTrainer(**trainer_kw)
+    resume_ckpt = _find_latest_checkpoint(out_dir) if args.auto_resume else None
+    trainer.train(resume_from_checkpoint=resume_ckpt)
+    trainer.save_model(str(out_dir / "final_dpo_adapter"))
+    tokenizer.save_pretrained(str(out_dir / "final_dpo_adapter"))
+
+
 def run_grpo_smoke_test(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
     """Verify GRPO logps tuple arity and sandbox reward pipeline before multi-hour runs."""
     r_ok = compute_reward_signals(
@@ -945,7 +1045,9 @@ def run_export(args: argparse.Namespace) -> None:
 
     # Save LoRA adapter copy inside export_dir (safe on Kaggle ~20GB disk; avoid 48GB 24B fp16 merges).
     hf_token = resolve_hf_token(getattr(args, "hf_token", None))
-    adapter_dir = out_dir / "grpo" / "final_grpo_adapter"
+    adapter_dir = out_dir / "dpo" / "final_dpo_adapter"
+    if not adapter_dir.exists():
+        adapter_dir = out_dir / "grpo" / "final_grpo_adapter"
     if not adapter_dir.exists():
         adapter_dir = out_dir / "sft" / "final_adapter"
     if adapter_dir.exists():
@@ -965,16 +1067,21 @@ def run_export(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Train Varmaan on Devstral-Small-2507 (24B) / multi-GPU QLoRA + GRPO")
-    parser.add_argument("--stage", choices=["sft", "grpo", "export"], default="sft")
+    parser.add_argument("--stage", choices=["sft", "grpo", "dpo", "export"], default="sft")
     parser.add_argument("--model-tier", choices=list(MODEL_TIERS.keys()), default=None, help="Shortcut tier (24b/14b/7b/3b)")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--dataset", default=str(ROOT_DIR / "data" / "varmaan_train.jsonl"))
+    parser.add_argument("--dpo-dataset", default=str(ROOT_DIR / "data" / "varmaan_dpo.jsonl"))
     parser.add_argument("--output-dir", default=str(ROOT_DIR / "checkpoints"))
     parser.add_argument("--seq-len", type=int, default=2560)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--grad-accum", type=int, default=8)
-    parser.add_argument("--lr", type=float, default=2e-5)
+    parser.add_argument("--lr", type=float, default=1e-5)
+    parser.add_argument("--lora-r", type=int, default=None, help="Override LoRA rank (default: 32 for 24B, 16 for 30B on T4)")
+    parser.add_argument("--lora-alpha", type=int, default=None, help="Override LoRA alpha (default: equal to lora_r for low drift)")
+    parser.add_argument("--use-rslora", action="store_true", help="Enable rank-stabilized LoRA scaling (disabled by default to avoid weight drift)")
+    parser.add_argument("--neftune-alpha", type=float, default=0.0, help="Optional NEFTune noise alpha during SFT (default: 0.0)")
     parser.add_argument("--auto-resume", action="store_true", default=True)
     parser.add_argument("--push-hub-checkpoints", action="store_true", help="Sync SFT checkpoints to --hf-repo when HF_TOKEN is set")
     parser.add_argument("--hf-repo", default=None)
@@ -986,7 +1093,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.model_tier:
         args.model = MODEL_TIERS[args.model_tier]
     resolve_hf_token(args.hf_token)
-    plan = detect_hardware_plan(args.model, args.seq_len)
+    plan = detect_hardware_plan(
+        args.model,
+        args.seq_len,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        use_rslora=args.use_rslora,
+    )
 
     if args.smoke_test_grpo:
         run_grpo_smoke_test(args, plan)
@@ -999,11 +1112,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(summary, indent=2))
         return 0
 
-    preflight_check(args.output_dir, args.dataset, plan, skip_dataset_check=(args.stage == "export"))
+    preflight_check(args.output_dir, args.dataset, plan, skip_dataset_check=(args.stage in {"export", "dpo"}))
     if args.stage == "sft":
         run_sft(args, plan)
     elif args.stage == "grpo":
         run_grpo(args, plan)
+    elif args.stage == "dpo":
+        run_dpo(args, plan)
     else:
         run_export(args)
     return 0

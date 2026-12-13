@@ -1,4 +1,4 @@
-"""Side-by-side benchmark and HTML demo comparison: Base Devstral vs Varmaan SFT."""
+"""Side-by-side benchmark and HTML Canvas comparison: Base Devstral vs Varmaan SFT."""
 
 from __future__ import annotations
 
@@ -65,6 +65,7 @@ def verify_adapter_base_model(adapter_dir: Path, expected_model: str) -> tuple[b
 def _find_kaggle_adapter(expected_model: str = DEFAULT_MODEL) -> Path | None:
     """Locate a base-model-compatible SFT/GRPO adapter_config.json under /kaggle/input or local checkpoints."""
     search_patterns = [
+        "/kaggle/input/**/dpo/final_dpo_adapter/adapter_config.json",
         "/kaggle/input/**/grpo/final_grpo_adapter/adapter_config.json",
         "/kaggle/input/**/sft/final_adapter/adapter_config.json",
         "/kaggle/input/**/adapter_config.json",
@@ -77,7 +78,7 @@ def _find_kaggle_adapter(expected_model: str = DEFAULT_MODEL) -> Path | None:
                 return candidate
             print(f"[AdapterGuardrail] Skipping incompatible adapter: {detail}")
 
-    for rel in ("grpo/final_grpo_adapter", "sft/final_adapter"):
+    for rel in ("dpo/final_dpo_adapter", "grpo/final_grpo_adapter", "sft/final_adapter"):
         local_cfg = ROOT_DIR / "checkpoints" / rel / "adapter_config.json"
         if local_cfg.exists():
             ok, detail = verify_adapter_base_model(local_cfg.parent, expected_model)
@@ -211,7 +212,12 @@ def _make_chat_fn(model: Any, tokenizer: Any, max_new_tokens: int):
             norm_msgs = _normalize_messages(messages)
             prompt_text = tokenizer.apply_chat_template(norm_msgs, tokenize=False, add_generation_prompt=True)
 
-        enc = tokenizer(prompt_text, return_tensors="pt", truncation=True, max_length=3584)
+        prev_trunc = getattr(tokenizer, "truncation_side", "right")
+        tokenizer.truncation_side = "left"
+        try:
+            enc = tokenizer(prompt_text, return_tensors="pt", truncation=True, max_length=3584)
+        finally:
+            tokenizer.truncation_side = prev_trunc
         enc = {k: v.to(input_device) for k, v in enc.items()}
 
         with torch.inference_mode():
@@ -259,7 +265,7 @@ def _evaluate_model(
     passed = 0
     started = time.time()
 
-    print(f"\n=== Evaluating: {label} ({len(tasks_slice)} coding tasks + HTML demo, review_passes={review_passes}) ===")
+    print(f"\n=== Evaluating: {label} ({len(tasks_slice)} coding tasks + HTML Canvas check, review_passes={review_passes}) ===")
     for task in tasks_slice:
         t0 = time.time()
         with tempfile.TemporaryDirectory() as tmp:

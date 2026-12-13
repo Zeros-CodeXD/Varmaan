@@ -18,6 +18,7 @@ from dataset.build_varmaan_dataset import (  # noqa: E402
     _extract_prime_cases,
     build_bugfix_hf_trace,
     build_dataset,
+    build_direct_code_completion_trace,
     build_direct_hf_trace,
     is_valid_training_record,
     validate_dataset,
@@ -35,9 +36,10 @@ from training.train_varmaan import (  # noqa: E402
     _tokenize_with_assistant_mask,
     build_modelfile_text,
     compute_reward_signals,
+    detect_hardware_plan,
     main as train_main,
 )
-from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent, parse_tool_calls  # noqa: E402
+from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent, compact_messages_for_model, parse_tool_calls  # noqa: E402
 from varmaan_agent.tools import WorkspaceSecurityError, WorkspaceTools, truncate_tool_output  # noqa: E402
 
 
@@ -395,6 +397,70 @@ class TestVarmaanPhase2Phase3(unittest.TestCase):
             res = ag.run("Update x=2 in m.py")
             self.assertTrue(res.success)
             self.assertTrue(any("without running tests" in str(m.get("content", "")) for m in res.messages if m.get("role") == "user"))
+
+    def test_v19_compaction_loop_guard_direct_anchor_and_dpo_plan(self) -> None:
+        long_history = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "TASK"},
+        ]
+        for idx in range(12):
+            long_history.append({"role": "assistant", "content": f"step {idx}"})
+            long_history.append({"role": "tool", "content": "x" * 600})
+        compacted = compact_messages_for_model(long_history, keep_recent=4, max_mid_obs_chars=100)
+        self.assertEqual(len(compacted), len(long_history))
+        self.assertIn("[compacted earlier observation]", compacted[3]["content"])
+        self.assertEqual(compacted[-1]["content"], "x" * 600)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_jsonl = root / "train.jsonl"
+            ckpt_json = root / "ckpt.json"
+            dpo_jsonl = root / "dpo.jsonl"
+            stats = build_dataset(out_jsonl, ckpt_json, mock=True, limit=3, dpo_output_path=dpo_jsonl)
+            self.assertEqual(stats["dpo_pairs"], 3)
+            dpo_lines = [json.loads(ln) for ln in dpo_jsonl.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(len(dpo_lines), 3)
+            self.assertNotEqual(dpo_lines[0]["chosen"], dpo_lines[0]["rejected"])
+
+            ok_direct, dmsgs = build_direct_code_completion_trace(
+                {
+                    "task_id": "t_direct",
+                    "language": "python",
+                    "prompt": "Write sq(n).",
+                    "target_file": "solution.py",
+                    "reference_code": "def sq(n):\n    return n * n\n",
+                },
+                root,
+            )
+            self.assertTrue(ok_direct)
+            self.assertTrue(is_valid_training_record(dmsgs))
+            self.assertNotIn("[TOOL_CALLS]", dmsgs[-1]["content"])
+
+            ws = root / "loop_ws"
+            ws.mkdir()
+            (ws / "a.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+            seen_guard = {"hit": False}
+            n_turn = {"n": 0}
+
+            def loopy_chat(msgs, tools=None):
+                n_turn["n"] += 1
+                if any("[LOOP_GUARD]" in str(m.get("content", "")) for m in msgs):
+                    seen_guard["hit"] = True
+                    return {"role": "assistant", "content": "Stopping loop."}
+                if n_turn["n"] <= 4:
+                    return {
+                        "role": "assistant",
+                        "content": '[TOOL_CALLS]read_file[ARGS]{"path":"a.py","start_line":1,"end_line":20}</s>',
+                    }
+                return {"role": "assistant", "content": "Done."}
+
+            VarmaanAgent(ws, loopy_chat, max_steps=6).run("Check a.py")
+            self.assertTrue(seen_guard["hit"])
+
+        plan = detect_hardware_plan("unsloth/Devstral-Small-2507-unsloth-bnb-4bit", 2560)
+        self.assertEqual(plan["lora_alpha"], plan["lora_r"])
+        self.assertFalse(plan["use_rslora"])
+        self.assertEqual(train_main(["--stage", "dpo", "--dry-run", "--dataset", str(ROOT_DIR / "tests" / "test_phase2_phase3.py")]), 0)
 
 
 if __name__ == "__main__":

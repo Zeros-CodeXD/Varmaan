@@ -410,6 +410,101 @@ _CURATED_AGENTIC_PROBS: list[dict[str, Any]] = [
             "console.log('OK');"
         ),
     },
+    {
+        "task_id": "curated_py_quoted_splitter",
+        "language": "python",
+        "style": "bugfix",
+        "target_file": "parser_fields.py",
+        "test_file": "test_parser_fields.py",
+        "test_command": "python test_parser_fields.py",
+        "prompt": (
+            "Fix split_quoted_record(line) in parser_fields.py so quoted fields containing delimiters and doubled quotes (\"\") "
+            "parse accurately as a stateful character parser, then verify with python test_parser_fields.py."
+        ),
+        "files": {
+            "parser_fields.py": "def split_quoted_record(line: str, sep: str = ',') -> list[str]:\n    return line.split(sep)\n",
+            "test_parser_fields.py": (
+                "from parser_fields import split_quoted_record\n"
+                "assert split_quoted_record('a,\"b,c\",d') == ['a', 'b,c', 'd']\n"
+                "assert split_quoted_record('\"say \"\"hi\"\"\",x') == ['say \"hi\"', 'x']\n"
+                "assert split_quoted_record('k,') == ['k', '']\n"
+                "print('OK')\n"
+            ),
+        },
+        "reference_code": (
+            "def split_quoted_record(line: str, sep: str = ',') -> list[str]:\n"
+            "    out: list[str] = []\n"
+            "    buf: list[str] = []\n"
+            "    in_quotes = False\n"
+            "    i = 0\n"
+            "    while i < len(line):\n"
+            "        ch = line[i]\n"
+            "        if ch == '\"':\n"
+            "            if in_quotes and i + 1 < len(line) and line[i + 1] == '\"':\n"
+            "                buf.append('\"')\n"
+            "                i += 1\n"
+            "            else:\n"
+            "                in_quotes = not in_quotes\n"
+            "        elif ch == sep and not in_quotes:\n"
+            "            out.append(''.join(buf))\n"
+            "            buf.clear()\n"
+            "        else:\n"
+            "            buf.append(ch)\n"
+            "        i += 1\n"
+            "    out.append(''.join(buf))\n"
+            "    return out\n"
+        ),
+        "tests_code": (
+            "assert split_quoted_record('a,\"b,c\",d') == ['a', 'b,c', 'd']\n"
+            "assert split_quoted_record('\"say \"\"hi\"\"\",x') == ['say \"hi\"', 'x']\n"
+        ),
+    },
+    {
+        "task_id": "curated_py_deep_merge",
+        "language": "python",
+        "style": "multifile",
+        "target_file": "cfg/merge.py",
+        "test_file": "tests/test_merge.py",
+        "test_command": "python tests/test_merge.py",
+        "prompt": (
+            "Explore cfg/ and tests/, fix merge_dicts(base, override) in cfg/merge.py to recursively merge nested dicts "
+            "without mutating inputs, and verify with python tests/test_merge.py."
+        ),
+        "files": {
+            "cfg/__init__.py": "",
+            "cfg/merge.py": (
+                "def merge_dicts(base: dict, override: dict) -> dict:\n"
+                "    out = dict(base)\n"
+                "    out.update(override)\n"
+                "    return out\n"
+            ),
+            "tests/test_merge.py": (
+                "from cfg.merge import merge_dicts\n"
+                "a = {'db': {'host': 'localhost', 'port': 5432}, 'tags': ['x']}\n"
+                "b = {'db': {'port': 6432}, 'debug': True}\n"
+                "res = merge_dicts(a, b)\n"
+                "assert res == {'db': {'host': 'localhost', 'port': 6432}, 'tags': ['x'], 'debug': True}\n"
+                "assert a['db']['port'] == 5432\n"
+                "print('OK')\n"
+            ),
+        },
+        "reference_code": (
+            "from copy import deepcopy\n\n"
+            "def merge_dicts(base: dict, override: dict) -> dict:\n"
+            "    out = deepcopy(base)\n"
+            "    for k, v in override.items():\n"
+            "        if k in out and isinstance(out[k], dict) and isinstance(v, dict):\n"
+            "            out[k] = merge_dicts(out[k], v)\n"
+            "        else:\n"
+            "            out[k] = deepcopy(v)\n"
+            "    return out\n"
+        ),
+        "tests_code": (
+            "a = {'db': {'host': 'localhost', 'port': 5432}}\n"
+            "assert merge_dicts(a, {'db': {'port': 6432}})['db'] == {'host': 'localhost', 'port': 6432}\n"
+            "assert a['db']['port'] == 5432\n"
+        ),
+    },
 ]
 
 _MOCK_PROBS: list[dict[str, Any]] = [
@@ -1154,19 +1249,32 @@ def _load_hf_problems(
     try:
         from datasets import load_dataset  # type: ignore
     except ImportError as exc:
-        raise RuntimeError("Install requirements.cloud.txt (`datasets`) or run with --mock.") from exc
+        raise RuntimeError("Install requirements.cloud.txt (`datasets`) or run with --self-test.") from exc
 
     if v2_mix:
         curated = list(_CURATED_AGENTIC_PROBS)
         pool_target = max(limit, int(limit * 1.6))
         remaining = max(0, pool_target - len(curated))
-        swe_cap = int(remaining * 0.45)
+        swe_cap = int(remaining * 0.30)
         swe_probs = _load_swe_smith_resolved(swe_cap)
         hard_need = max(0, remaining - len(swe_probs))
-        bcb_cap = int(hard_need * 0.55)
+        bcb_cap = int(hard_need * 0.60)
         bcb_probs = _load_bigcodebench_hard(bcb_cap)
         cc_probs = _load_codecontests_hard(max(0, hard_need - len(bcb_probs)))
-        combined = curated + swe_probs + bcb_probs + cc_probs
+        # Tag ~30% of direct-generation coding problems as pure no-tool completions to preserve zero-shot coding precision.
+        code_pool = bcb_probs + cc_probs
+        for idx, item in enumerate(code_pool):
+            if idx % 3 == 0 and item.get("style") != "bugfix":
+                item["style"] = "direct_no_tools"
+        # Interleave sources round-robin so every prefix slice matches the target ratio.
+        interleaved: list[dict[str, Any]] = []
+        streams = [s for s in (bcb_probs, swe_probs, cc_probs) if s]
+        max_len = max((len(s) for s in streams), default=0)
+        for pos in range(max_len):
+            for s in streams:
+                if pos < len(s):
+                    interleaved.append(s[pos])
+        combined = curated + interleaved
         if include_mbpp and len(combined) < pool_target:
             combined.extend(_load_mbpp_all_splits(pool_target - len(combined)))
         return combined
@@ -1305,6 +1413,28 @@ def build_bugfix_hf_trace(prob: dict[str, Any], workspace: Path) -> tuple[bool, 
     return res.success, res.messages
 
 
+def build_direct_code_completion_trace(prob: dict[str, Any], workspace: Path) -> tuple[bool, list[dict[str, Any]]]:
+    """Build a verified pure-coding completion example (no tools) to prevent HumanEval/direct-code drift."""
+    ref = str(prob.get("reference_code") or "").strip()
+    if not ref:
+        return False, []
+    target_rel = str(prob.get("target_file") or "solution.py")
+    target = workspace / target_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(ref, encoding="utf-8")
+    lang = "javascript" if str(prob.get("language") or "python").lower() in {"javascript", "js", "node"} else "python"
+    raw_task = str(prob.get("prompt") or "").split("\nImplement/fix the required code")[0].strip()
+    user_msg = (
+        f"{raw_task}\n\nOutput ONLY one valid ```{lang} code block containing the complete working implementation."
+    )
+    msgs = [
+        {"role": "system", "content": f"You are a precise {lang} software engineer."},
+        {"role": "user", "content": user_msg},
+        {"role": "assistant", "content": f"```{lang}\n{ref}\n```"},
+    ]
+    return True, msgs
+
+
 def build_direct_hf_trace(prob: dict[str, Any], workspace: Path) -> tuple[bool, list[dict[str, Any]]]:
     """Build a test-verified Varmaan agent trajectory from a Hugging Face reference solution."""
     ref = str(prob.get("reference_code") or "").strip()
@@ -1435,23 +1565,32 @@ def build_dataset(
     base_url: str | None = None,
     model: str | None = None,
     api_key: str | None = None,
+    dpo_output_path: str | Path | None = None,
 ) -> dict[str, int]:
     """Generate, sandbox-verify, deduplicate, and save Devstral-native / Qwen3 JSONL traces."""
     out_file = Path(output_path)
     ckpt_file = Path(checkpoint_path)
+    dpo_file = Path(dpo_output_path) if dpo_output_path else None
     out_file.parent.mkdir(parents=True, exist_ok=True)
+    if dpo_file is not None:
+        dpo_file.parent.mkdir(parents=True, exist_ok=True)
 
     completed = _load_checkpoint(ckpt_file)
     seen_hashes: set[str] = set()
+    seen_dpo_hashes: set[str] = set()
     if out_file.exists():
         for line in out_file.read_text(encoding="utf-8", errors="ignore").splitlines():
             if line.strip():
                 seen_hashes.add(hashlib.sha256(line.encode("utf-8")).hexdigest())
+    if dpo_file is not None and dpo_file.exists():
+        for line in dpo_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.strip():
+                seen_dpo_hashes.add(hashlib.sha256(line.encode("utf-8")).hexdigest())
 
     problems = _MOCK_PROBS[:limit] if mock else _load_hf_problems(hf_dataset, hf_split, limit, v2_mix=v2_mix, include_mbpp=include_mbpp)
     client = None if (mock or direct_hf or v2_mix) else OpenAICompatClient(base_url=base_url, model=model, api_key=api_key)
 
-    stats = {"processed": 0, "kept": 0, "rejected": 0, "skipped_resume": 0}
+    stats = {"processed": 0, "kept": 0, "rejected": 0, "skipped_resume": 0, "dpo_pairs": 0}
 
     def _append_record(rec: dict[str, Any]) -> None:
         raw_line = json.dumps(rec, ensure_ascii=False)
@@ -1504,6 +1643,8 @@ def build_dataset(
                 elif direct_hf or v2_mix:
                     if prob.get("style") == "bugfix":
                         ok, raw_msgs = build_bugfix_hf_trace(prob, ws)
+                    elif prob.get("style") == "direct_no_tools":
+                        ok, raw_msgs = build_direct_code_completion_trace(prob, ws)
                     else:
                         ok, raw_msgs = build_direct_hf_trace(prob, ws)
                 else:
@@ -1525,6 +1666,34 @@ def build_dataset(
                     if prob.get("tests_code"):
                         rec["tests"] = prob["tests_code"]
                     _append_record(rec)
+                    if dpo_file is not None:
+                        ref_code = str(prob.get("good_fix") or prob.get("reference_code") or "").strip()
+                        bad_code = str(prob.get("bad_fix") or "").strip() or (
+                            _inject_realistic_bug(ref_code) if ref_code else None
+                        )
+                        target_rel = str(prob.get("target_file") or "solution.py")
+                        if ref_code and bad_code and bad_code != ref_code:
+                            (ws / target_rel).write_text(bad_code, encoding="utf-8")
+                            bad_sb = run_tests_in_workspace(ws, prob["test_command"], timeout=10)
+                            if not bad_sb.passed:
+                                lang_tag = "javascript" if str(prob["language"]).lower() in {"javascript", "js", "node"} else "python"
+                                pair = {
+                                    "task_id": tid,
+                                    "language": lang_tag,
+                                    "prompt": [
+                                        {"role": "system", "content": f"You are a precise {lang_tag} software engineer."},
+                                        {"role": "user", "content": f"{prob['prompt']}\n\nOutput ONLY one valid ```{lang_tag} code block containing the complete working implementation."},
+                                    ],
+                                    "chosen": [{"role": "assistant", "content": f"```{lang_tag}\n{ref_code}\n```"}],
+                                    "rejected": [{"role": "assistant", "content": f"```{lang_tag}\n{bad_code}\n```"}],
+                                }
+                                raw_pair = json.dumps(pair, ensure_ascii=False)
+                                pair_digest = hashlib.sha256(raw_pair.encode("utf-8")).hexdigest()
+                                if pair_digest not in seen_dpo_hashes:
+                                    seen_dpo_hashes.add(pair_digest)
+                                    with dpo_file.open("a", encoding="utf-8") as dfh:
+                                        dfh.write(raw_pair + "\n")
+                                    stats["dpo_pairs"] += 1
                 else:
                     stats["rejected"] += 1
 
@@ -1555,6 +1724,9 @@ def validate_dataset(dataset_path: str | Path) -> dict[str, Any]:
             except json.JSONDecodeError:
                 invalid_lines.append(line_no)
                 continue
+            if not isinstance(rec, dict):
+                invalid_lines.append(line_no)
+                continue
             msgs = rec.get("messages")
             if not isinstance(msgs, list) or not is_valid_training_record(msgs):
                 invalid_lines.append(line_no)
@@ -1576,6 +1748,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build verified Phase 2 agentic coding dataset for Varmaan")
     parser.add_argument("--output", default=str(ROOT_DIR / "data" / "varmaan_train.jsonl"))
     parser.add_argument("--checkpoint", default=str(ROOT_DIR / "data" / "checkpoint_state.json"))
+    parser.add_argument("--dpo-output", default=None, help="Optional JSONL path to emit execution-verified (chosen, rejected) DPO pairs")
     parser.add_argument("--self-test", "--mock", dest="self_test", action="store_true", help="Run offline harness self-test synthesis")
     parser.add_argument("--direct-hf", action="store_true", help="Verify Hugging Face reference solutions in sandbox without external teacher API")
     parser.add_argument("--v2-mix", action="store_true", help="Build verified hard agentic mix (curated + SWE-smith + BigCodeBench + CodeContests)")
@@ -1612,6 +1785,7 @@ def main(argv: list[str] | None = None) -> int:
         base_url=args.base_url,
         model=args.model,
         api_key=args.api_key,
+        dpo_output_path=args.dpo_output,
     )
     print("DATASET_BUILD_DONE", json.dumps(stats))
     val = validate_dataset(args.output)

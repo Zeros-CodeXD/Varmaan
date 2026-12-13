@@ -93,7 +93,12 @@ def _make_generation_fn(model: Any, tokenizer: Any, max_new_tokens: int, max_len
             norm_msgs = _normalize_messages(messages)
             prompt_text = tokenizer.apply_chat_template(norm_msgs, tokenize=False, add_generation_prompt=True)
 
-        enc = tokenizer(prompt_text, return_tensors="pt", truncation=True, max_length=max_length)
+        prev_trunc = getattr(tokenizer, "truncation_side", "right")
+        tokenizer.truncation_side = "left"
+        try:
+            enc = tokenizer(prompt_text, return_tensors="pt", truncation=True, max_length=max_length)
+        finally:
+            tokenizer.truncation_side = prev_trunc
         enc = {k: v.to(input_device) for k, v in enc.items()}
         with torch.inference_mode():
             if torch.cuda.is_available():

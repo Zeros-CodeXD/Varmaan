@@ -256,8 +256,32 @@ def parse_tool_calls(assistant_msg: dict[str, Any]) -> list[tuple[str, str, dict
     return out
 
 
+def compact_messages_for_model(
+    messages: list[dict[str, Any]],
+    keep_recent: int = 8,
+    max_mid_obs_chars: int = 360,
+) -> list[dict[str, Any]]:
+    """Shrink stale middle tool observations so generation prompts retain TASK and recent tracebacks."""
+    if len(messages) <= 2 + keep_recent:
+        return messages
+    head = messages[:2]
+    middle = messages[2:-keep_recent]
+    tail = messages[-keep_recent:]
+    compacted: list[dict[str, Any]] = [dict(m) for m in head]
+    for msg in middle:
+        copy = dict(msg)
+        role = copy.get("role")
+        content = str(copy.get("content") or "")
+        if role == "tool" or (role == "user" and "<tool_result" in content):
+            if len(content) > max_mid_obs_chars:
+                copy["content"] = content[:max_mid_obs_chars] + "\n... [compacted earlier observation]"
+        compacted.append(copy)
+    compacted.extend(dict(m) for m in tail)
+    return compacted
+
+
 class VarmaanAgent:
-    """Executes an inspect -> edit -> verify -> repair coding loop with optional post-task review passes."""
+    """Executes an inspect -> edit -> verify -> repair coding loop with execution-gated verification."""
 
     def __init__(
         self,
@@ -307,10 +331,12 @@ class VarmaanAgent:
         verified_ok = False
         edited_untested = False
         reviews_done = 0
+        recent_calls: dict[str, int] = {}
 
         active_tools = ALL_TOOL_DEFINITIONS if self.allow_web else TOOL_DEFINITIONS
         for step in range(1, self.max_steps + 1):
-            assistant_msg = self.chat_fn(messages, active_tools)
+            model_view = compact_messages_for_model(messages)
+            assistant_msg = self.chat_fn(model_view, active_tools)
             messages.append(assistant_msg)
             calls = parse_tool_calls(assistant_msg)
 
@@ -325,7 +351,10 @@ class VarmaanAgent:
                         messages.append(
                             {
                                 "role": "user",
-                                "content": f"Verification failed. Inspect this error and fix the code:\n{check_out}",
+                                "content": (
+                                    f"Verification failed (`{verify_command}`). Do NOT repeat the error text; "
+                                    f"apply a targeted code fix using `patch_file` or `write_file`, then re-run `{verify_command}`:\n{check_out}"
+                                ),
                             }
                         )
                         continue
@@ -344,7 +373,9 @@ class VarmaanAgent:
                 else:
                     verified_ok = True
 
-                if reviews_done < self.review_passes and step < self.max_steps:
+                # Execution-gated review: only run extra review passes if review_passes > 0 AND
+                # either tests were not explicitly verified yet or the caller explicitly requested review.
+                if reviews_done < self.review_passes and step < self.max_steps and not (verify_command and verified_ok and reviews_done == 0 and total_tool_calls == 0):
                     reviews_done += 1
                     if reviews_done == 1:
                         review_msg = (
@@ -367,7 +398,11 @@ class VarmaanAgent:
             used_native = bool(assistant_msg.get("tool_calls"))
             for call_id, name, args in calls:
                 total_tool_calls += 1
+                sig = f"{name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}"
+                recent_calls[sig] = recent_calls.get(sig, 0) + 1
                 obs = self.tools.dispatch(name, args)
+                if name in {"read_file", "list_files", "search_code"} and recent_calls[sig] >= 3:
+                    obs = f"[LOOP_GUARD] You already executed `{name}` with identical arguments. Apply your patch with `patch_file`/`write_file` or run tests now.\n{obs[:400]}"
                 if name == "run_command" and obs.startswith("EXIT=0"):
                     edited_untested = False
                     if not verify_command or verify_command in str(args.get("command", "")):
@@ -375,6 +410,7 @@ class VarmaanAgent:
                 elif name in {"write_file", "patch_file"} and not obs.startswith(("Patch failed:", "Tool error")):
                     verified_ok = False
                     edited_untested = True
+                    recent_calls.clear()
 
                 if used_native:
                     messages.append({"role": "tool", "tool_call_id": call_id, "name": name, "content": obs})

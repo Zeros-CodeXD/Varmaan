@@ -38,15 +38,16 @@ Varmaan is designed to navigate repositories safely under tight observation caps
 ## Benchmarks & Observed Training Metrics (Base Devstral-24B vs. Varmaan-24B v18)
 
 - **v18 Training Verified (`zerosg5/varmaan-qwen3-30b-coder-train`):** `1,002` validated trajectories (`717` `SWE-bench/SWE-smith-trajectories`, `149` `bigcode/bigcodebench`, `134` `deepmind/code_contests`, `2` persona), `120` QLoRA SFT steps (`37.8%` supervised response tokens), final `eval_loss: 0.2824` (`train_loss: 0.3362`).
+- **v19 Recipe Staged:** Adds 30% direct-code completion anchors, `--dpo-output` sandbox-verified preference pairs, gentle SFT LoRA (`lora_alpha=r`, `lr=1e-5`, no NEFTune noise), and `--stage dpo` to recover HumanEval + Python multi-file accuracy.
 
-| Benchmark Suite | Base Devstral-24B (Observed) | Varmaan-24B v18 | Notes |
+| Benchmark Suite | Base Devstral-24B (Observed) | Varmaan-24B v18 (Observed) | Notes |
 |---|---:|---:|---|
-| HumanEval (40 tasks) | `40/40 (100.0%)` | *Running on Kaggle* | Single-pass Python code generation |
-| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` | *Running on Kaggle* | HTML5 Canvas + `node --check` |
-| 11-Task Category Suite | `8/11 (72.7%)` | *Running on Kaggle* | Bug Repair, Algorithms, Security, Multi-File |
-| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` | *Running on Kaggle* | Real GitHub repository `FAIL_TO_PASS` |
+| HumanEval (40 tasks, `review=0`) | `40/40 (100.0%)` (`794.9s`) | `37/40 (92.5%)` (`986.7s`) | Single-pass Python execution |
+| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` (`4493` chars) | `5/5 (100.0%)` (`4162` chars) | HTML5 Canvas + `node --check` |
+| 11-Task Category Suite | `9/11 (81.8%)` (`3720.6s`) | `5/11 (45.5%)` (`4858.7s`) | Bug Repair `2/3`, DSA `2/3`, Security `0/2`, Multi-File `1/3` |
+| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` (`7660.9s`) | `0/2` (Stopped @ 5h quota) | Tool loop stable (`steps=16, tools=16`, zero `raw_no_tool_call`) |
 
-*(Baseline metrics recorded on Kaggle `T4 x2`; v18 benchmark runs are queued/executing on Kaggle.)*
+*(Recorded from completed Kaggle `T4 x2` logs `zerosg5/varmaan-devstral-base-vs-sft-comparison` and `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark`.)*
 
 ---
 
