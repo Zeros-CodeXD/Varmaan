@@ -1061,6 +1061,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ip-limit", type=int, default=DEFAULT_BETA_LIMIT, help="Max Cloud Beta uses per IP per 24h")
     parser.add_argument("--public", action="store_true", help="Harden for internet exposure (disables SSRF to private targets)")
     parser.add_argument("--trust-proxy", action="store_true", help="Trust X-Forwarded-For only behind a trusted reverse proxy")
+    parser.add_argument("--secure-cookies", action="store_true", help="Set Secure flag on session cookies (for HTTPS deployments)")
     parser.add_argument("--quota-file", default=str(Path(tempfile.gettempdir()) / "varmaan_studio_quota_v2.json"))
     parser.add_argument("--ollama-url", default=os.getenv("VARMAAN_BASE_URL", "http://127.0.0.1:11434/v1"))
     args = parser.parse_args(argv)
@@ -1072,6 +1073,7 @@ def main(argv: list[str] | None = None) -> int:
         default_ollama_url=args.ollama_url,
         allow_private_targets=allow_private,
         trust_proxy=args.trust_proxy,
+        secure_cookies=args.secure_cookies,
     )
     server = ThreadingHTTPServer((args.host, args.port), handler)
     print(

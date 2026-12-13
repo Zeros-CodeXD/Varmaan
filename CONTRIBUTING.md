@@ -14,8 +14,8 @@ python -B -m unittest discover -s tests -v
    - Canonical 150-line / 4,000-character observation truncation (`truncate_tool_output`).
    - Workspace path isolation and public SSRF/redirect checks.
    - Zero-mock backend guarantees in Varmaan Studio.
-3. Run the full test suite and mock benchmark verification before opening a PR:
+3. Run the full test suite and offline harness self-test before opening a PR:
    ```bash
    python -B -m unittest discover -s tests -v
-   python -B benchmarks/run_bench.py --mock
+   python -B benchmarks/run_bench.py --self-test
    ```

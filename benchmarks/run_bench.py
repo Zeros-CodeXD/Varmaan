@@ -40,8 +40,8 @@ def _run_verify(workspace: Path, command: str) -> tuple[bool, str]:
     return proc.returncode == 0, (proc.stdout + "\n" + proc.stderr).strip()
 
 
-def _mock_solutions() -> dict[str, str]:
-    """Deterministic reference solutions used strictly for --mock harness self-testing."""
+def _reference_solutions() -> dict[str, str]:
+    """Deterministic reference solutions used strictly for offline --self-test harness verification."""
     return {
         "py_csv_quoted_parser": (
             "import csv, io\n"
@@ -254,11 +254,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", default=None)
     parser.add_argument("--model", default=None)
     parser.add_argument("--api-key", default=None)
-    parser.add_argument("--mock", action="store_true", help="Run deterministic offline harness check")
+    parser.add_argument("--self-test", "--mock", dest="self_test", action="store_true", help="Run deterministic offline harness verification")
     args = parser.parse_args(argv)
 
-    client = None if args.mock else OpenAICompatClient(base_url=args.base_url, model=args.model, api_key=args.api_key)
-    mock_map = _mock_solutions()
+    client = None if args.self_test else OpenAICompatClient(base_url=args.base_url, model=args.model, api_key=args.api_key)
+    ref_map = _reference_solutions()
     passed = 0
     cat_stats: dict[str, list[int]] = {}
     started = time.time()
@@ -268,10 +268,10 @@ def main(argv: list[str] | None = None) -> int:
             ws = Path(tmp)
             _materialize_task(task, ws)
 
-            if args.mock:
+            if args.self_test:
                 state = {"calls": 0}
 
-                def mock_chat(msgs, tools=None, _t=task, _s=state):
+                def ref_chat(msgs, tools=None, _t=task, _s=state):
                     _s["calls"] += 1
                     if _s["calls"] == 1:
                         return {
@@ -282,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
                                     "id": "m1",
                                     "function": {
                                         "name": "write_file",
-                                        "arguments": {"path": _t.target_file, "content": mock_map[_t.task_id]},
+                                        "arguments": {"path": _t.target_file, "content": ref_map[_t.task_id]},
                                     },
                                 }
                             ],
@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                         }
                     return {"role": "assistant", "content": "Verified passing."}
 
-                agent = VarmaanAgent(ws, mock_chat, max_steps=6)
+                agent = VarmaanAgent(ws, ref_chat, max_steps=6)
                 res = agent.run(task.prompt, verify_command=task.test_command)
                 ok = res.success
                 steps = res.steps_used

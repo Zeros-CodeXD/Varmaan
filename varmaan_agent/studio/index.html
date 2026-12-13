@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Varmaan — Autonomous Coding AI</title>
+  <title>Varmaan - Coding Workspace</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" href="/favicon.ico" />
   <style>
@@ -23,7 +23,6 @@
       --fail: #f87171;
       --shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
       --sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-      --serif: Georgia, "Times New Roman", serif;
       --mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
     }
     html[data-theme="light"] {
@@ -87,8 +86,17 @@
     }
     .recent-item:hover, .recent-item.active { background: var(--surface-2); color: var(--text); }
     .recent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-    .del-btn { border: 0; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; font-size: 14px; }
-    .recent-item:hover .del-btn { opacity: 1; }
+    .recent-acts { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+    .recent-btn {
+      border: 0; background: transparent; color: var(--muted); cursor: pointer;
+      opacity: 0; font-size: 13px; padding: 2px 5px; border-radius: 6px; line-height: 1;
+    }
+    .recent-item:hover .recent-btn, .recent-item.active .recent-btn { opacity: 0.75; }
+    .recent-btn:hover { opacity: 1 !important; background: var(--surface); color: var(--text); }
+    .recent-rename-input {
+      flex: 1; min-width: 0; background: var(--bg); color: var(--text);
+      border: 1px solid var(--accent); border-radius: 6px; padding: 3px 7px; font-size: 12.5px; outline: none;
+    }
 
     .rail-foot { padding: 10px 12px 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
     .quota-card {
@@ -137,7 +145,7 @@
     .scroll-bottom-btn.show { display: grid; place-items: center; }
 
     .welcome { margin: auto 0; padding: 24px 0 32px; display: flex; flex-direction: column; gap: 22px; animation: fadeSlide 0.25s ease; }
-    .greet-title { font-family: var(--serif); font-size: clamp(28px, 4vw, 38px); font-weight: 400; letter-spacing: -0.4px; margin: 0; line-height: 1.2; }
+    .greet-title { font-family: var(--sans); font-size: clamp(28px, 4vw, 38px); font-weight: 700; letter-spacing: -0.9px; margin: 0; line-height: 1.16; }
     .greet-title span { color: var(--accent); }
     .greet-sub { margin: 6px 0 0; font-size: 15px; color: var(--muted); }
     .chip-grid { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -146,7 +154,7 @@
       50% { transform: translateY(-4px); }
     }
     .prompt-chip {
-      padding: 12px 16px; border-radius: 16px; border: 1px solid var(--border);
+      padding: 12px 16px; border-radius: 14px; border: 1px solid var(--border);
       background: var(--surface); text-align: left; cursor: pointer; flex: 1 1 220px; max-width: 250px;
       box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16);
       transition: transform 0.16s, background 0.15s, border-color 0.15s, box-shadow 0.16s;
@@ -500,6 +508,7 @@
       thinkTimer: null,
       searchQuery: "",
       webSearch: false,
+      renamingId: null,
       welcome: { greeting: "Namaste", country_code: "IN", country_name: "India" },
     };
 
@@ -811,6 +820,14 @@
       container.appendChild(mdWrap);
     }
 
+    function deriveChatTitle(rawPrompt) {
+      const clean = (rawPrompt || "").replace(/[`#*_>\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+      if (!clean) return "New chat";
+      const trimmed = clean.replace(/^(?:please|can you|could you|help me|how to|write|build|make)\s+/i, "").trim() || clean;
+      const capped = trimmed.length <= 36 ? trimmed : (trimmed.slice(0, 36).replace(/\s+\S*$/, "") || trimmed.slice(0, 34)) + "...";
+      return capped.charAt(0).toUpperCase() + capped.slice(1);
+    }
+
     function renderRecent() {
       const box = $("recentList");
       box.innerHTML = "";
@@ -818,13 +835,54 @@
       st.sessions.filter((s) => !q || (s.title || "").toLowerCase().includes(q)).forEach((s) => {
         const row = document.createElement("div");
         row.className = "recent-item" + (s.id === st.activeId ? " active" : "");
+
+        if (st.renamingId === s.id) {
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.className = "recent-rename-input";
+          inp.value = s.title || "New chat";
+          inp.maxLength = 64;
+          const commit = (save) => {
+            if (st.renamingId !== s.id) return;
+            st.renamingId = null;
+            if (save) {
+              const next = inp.value.trim();
+              if (next) { s.title = next; s.customTitle = true; }
+            }
+            renderRecent();
+            saveSessions();
+          };
+          inp.onclick = (e) => e.stopPropagation();
+          inp.onkeydown = (e) => {
+            if (e.key === "Enter") { e.preventDefault(); commit(true); }
+            else if (e.key === "Escape") { e.preventDefault(); commit(false); }
+          };
+          inp.onblur = () => commit(true);
+          row.appendChild(inp);
+          box.appendChild(row);
+          setTimeout(() => { inp.focus(); inp.select(); }, 0);
+          return;
+        }
+
         const title = document.createElement("span");
         title.className = "recent-title";
         title.textContent = s.title || "New chat";
+        title.title = `${title.textContent} (double-click to rename)`;
+        title.ondblclick = (e) => { e.stopPropagation(); st.renamingId = s.id; renderRecent(); };
         row.onclick = () => { saveEditor(); st.activeId = s.id; $("promptInput").value = cur().draft || ""; renderAll(); };
+
+        const acts = document.createElement("div");
+        acts.className = "recent-acts";
+        const ren = document.createElement("button");
+        ren.className = "recent-btn";
+        ren.textContent = "✎";
+        ren.title = "Rename chat";
+        ren.onclick = (e) => { e.stopPropagation(); st.renamingId = s.id; renderRecent(); };
+
         const del = document.createElement("button");
-        del.className = "del-btn";
+        del.className = "recent-btn";
         del.textContent = "×";
+        del.title = "Delete chat";
         del.onclick = (e) => {
           e.stopPropagation();
           st.sessions = st.sessions.filter((x) => x.id !== s.id);
@@ -832,7 +890,8 @@
           if (st.activeId === s.id) st.activeId = st.sessions[0].id;
           renderAll();
         };
-        row.append(title, del);
+        acts.append(ren, del);
+        row.append(title, acts);
         box.appendChild(row);
       });
     }
@@ -1178,7 +1237,7 @@
       if (!prompt || st.inFlight) return;
       saveEditor();
       const s = cur();
-      if (!s.chat.length) s.title = prompt.slice(0, 32);
+      if (!s.customTitle && !s.chat.some((m) => m.role === "user")) s.title = deriveChatTitle(prompt);
       s.chat.push({ role: "user", content: prompt });
       updateMemoryGraphFromTurn(s, "user", prompt);
       $("promptInput").value = "";
@@ -1461,6 +1520,17 @@
         showNotice(`Unable to connect to Varmaan Studio server: ${err}`, true);
       }
     }
+    document.addEventListener("contextmenu", (e) => {
+      const t = e.target;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT" || t.closest("pre, code"))) return;
+      e.preventDefault();
+    });
+    document.addEventListener("keydown", (e) => {
+      const k = (e.key || "").toUpperCase();
+      if (e.key === "F12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "I" || k === "J" || k === "C")) || ((e.ctrlKey || e.metaKey) && k === "U")) {
+        e.preventDefault();
+      }
+    });
     boot();
   </script>
 </body>

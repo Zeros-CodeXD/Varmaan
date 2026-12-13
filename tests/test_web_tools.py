@@ -230,6 +230,27 @@ class TestWebToolsSecurityAndIntegration(unittest.TestCase):
         self.assertIn("stackoverflow", format_search_results(fake_search))
         self.assertEqual(search_web_live("", max_results=3)["results"], [])
 
+    def test_null_optional_tool_args_and_secure_cookies_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "note.txt").write_text("line1\nline2\n", encoding="utf-8")
+            wt = WorkspaceTools(ws, allow_web=True)
+            out = wt.dispatch("read_file", {"path": "note.txt", "start_line": None, "end_line": None})
+            self.assertIn("1: line1", out)
+            with patch("varmaan_agent.tools.search_web_live", return_value={"query": "q", "provider": "p", "results": []}):
+                w_out = wt.dispatch("web_search", {"query": "q", "scope": None, "max_results": None})
+            self.assertIn("No live search results", w_out)
+
+        from varmaan_agent.studio_server import main as studio_main
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with self.assertRaises(SystemExit) as e, redirect_stdout(buf):
+            studio_main(["--help"])
+        self.assertEqual(e.exception.code, 0)
+        self.assertIn("--secure-cookies", buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1576,9 +1576,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build verified Phase 2 agentic coding dataset for Varmaan")
     parser.add_argument("--output", default=str(ROOT_DIR / "data" / "varmaan_train.jsonl"))
     parser.add_argument("--checkpoint", default=str(ROOT_DIR / "data" / "checkpoint_state.json"))
-    parser.add_argument("--mock", action="store_true", help="Run offline deterministic trajectory synthesis")
+    parser.add_argument("--self-test", "--mock", dest="self_test", action="store_true", help="Run offline harness self-test synthesis")
     parser.add_argument("--direct-hf", action="store_true", help="Verify Hugging Face reference solutions in sandbox without external teacher API")
-    parser.add_argument("--v2-mix", action="store_true", help="Build verified hard agentic mix (curated + SWE-smith/OpenHands + BigCodeBench + CodeContests/TACO)")
+    parser.add_argument("--v2-mix", action="store_true", help="Build verified hard agentic mix (curated + SWE-smith + BigCodeBench + CodeContests)")
     parser.add_argument("--v3-devstral", action="store_true", help="Alias for --v2-mix (Devstral-native verified hard trajectory mix)")
     parser.add_argument("--include-mbpp", action="store_true", help="Optionally backfill remaining budget with easy MBPP tasks")
     parser.add_argument("--validate", action="store_true", help="Validate --output JSONL without building")
@@ -1600,7 +1600,7 @@ def main(argv: list[str] | None = None) -> int:
     stats = build_dataset(
         output_path=args.output,
         checkpoint_path=args.checkpoint,
-        mock=args.mock,
+        mock=args.self_test,
         direct_hf=args.direct_hf,
         v2_mix=bool(args.v2_mix or args.v3_devstral),
         include_mbpp=args.include_mbpp,

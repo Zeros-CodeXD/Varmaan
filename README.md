@@ -52,16 +52,16 @@ varmaan --repo /path/to/repo --task "Upgrade FastAPI lifespan handler" --verify 
 
 ## Downloading Released Weights
 
-Large weight binaries (`*.safetensors`, `*.gguf`) are hosted externally on Hugging Face Hub and ignored by `.gitignore`. Once a checkpoint release is published, fetch weights directly into [`weights/`](weights/README.md):
+Large weight binaries (`*.safetensors`, `*.gguf`) are excluded from git by `.gitignore` and hosted on Kaggle (`zerosg5/varmaan-qwen3-30b-coder-train`). Fetch the exported v18 LoRA adapter and `Modelfile` directly into [`weights/`](weights/README.md):
 
 ```bash
 pip install -e ".[download]"
-python scripts/download_model.py --repo <ZerosCODEXD>/varmaan-devstral-24b --ollama-name varmaan-24b
+python scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b
 ```
 
-Or download files without auto-creating the Ollama tag:
+Or download the Kaggle output bundle without auto-creating the Ollama tag:
 ```bash
-python scripts/download_model.py --repo <YOUR_HF_USERNAME>/varmaan-devstral-24b
+python scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train
 cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run varmaan-24b
 ```
 
@@ -77,14 +77,13 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 | `run_command` | Always enabled | Secret-stripped subprocess env (`dataset/sandbox.py`) |
 | `web_search`, `web_fetch` | Opt-in (`--web` / Studio toggle) | Blocks private/loopback/octal/integer IPs & 3xx SSRF redirects |
 
-### Post-Training Pipeline (`v18` Recipe)
+### Post-Training Pipeline (`v18` Completed SFT Run)
 1. **Verified Dataset (`dataset/build_varmaan_dataset.py`):**
-   - Condenses resolved [`SWE-bench/SWE-smith-trajectories`](https://huggingface.co/datasets/SWE-bench/SWE-smith-trajectories) into Mistral Tekken multi-turn tool traces (initial exploration, edit steps, final test check).
-   - Mixes execution-verified problems from `bigcode/bigcodebench`, `open-r1/verifiable-coding-problems-python`, `PrimeIntellect/verifiable-coding-problems`, and `deepmind/code_contests`.
+   - Built `1,002` verified multi-turn traces (`717` from `SWE-bench/SWE-smith-trajectories`, `149` from `bigcode/bigcodebench`, `134` from `deepmind/code_contests`, `2` persona traces) formatted in Mistral Tekken tool calls.
 2. **Stage 1: QLoRA SFT (`training/train_varmaan.py`):**
-   - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` distributed across dual T4 GPUs (`fp16`), rank `r=32`, `use_rslora=True`, `neftune_noise_alpha=5.0`, assistant-only loss (`-100` prompt/tool masking), 1 epoch (`120` steps).
+   - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` across dual Tesla T4 GPUs (`fp16`), rank `r=32`, `use_rslora=True`, `neftune_noise_alpha=5.0`, assistant-only loss (`-100` prompt/tool masking, `supervised_pct=37.8%`), `120` steps (`train_loss: 0.3362`, `eval_loss: 0.2824`), exporting `sft/final_adapter` and `export/Modelfile`.
 3. **Stage 2: Sandboxed GRPO (`RLVR`):**
-   - Multi-part verifier scoring Tekken tool formatting, `ast.parse` / `node --check`, and subprocess test execution (`20` steps with adaptive checkpoints).
+   - Multi-part verifier scoring Tekken tool formatting, `ast.parse` / `node --check`, and subprocess test execution (reached step `5/20` before T4 16GB OOM; exported Stage 1 SFT weights serve as the v18 release).
 
 ---
 
@@ -92,10 +91,10 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 
 | Benchmark Suite | Base `Devstral-24B` (Observed) | `Varmaan-24B` (v18) | Notes |
 |---|---:|---:|---|
-| HumanEval (40 tasks) | `40/40 (100.0%)` | *Pending v18 eval* | Single-pass Python execution |
-| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` | *Pending v18 eval* | Interactive HTML5 + `node --check` |
-| 11-Task Category Suite | `8/11 (72.7%)` | *Pending v18 eval* | Bug Repair, Algorithms, Security, Multi-File |
-| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` | *Pending v18 eval* | Real repository `FAIL_TO_PASS` patches |
+| HumanEval (40 tasks) | `40/40 (100.0%)` | *Running on Kaggle* | Single-pass Python execution |
+| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` | *Running on Kaggle* | Interactive HTML5 + `node --check` |
+| 11-Task Category Suite | `8/11 (72.7%)` | *Running on Kaggle* | Bug Repair, Algorithms, Security, Multi-File |
+| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` | *Running on Kaggle* | Real repository `FAIL_TO_PASS` patches |
 
 *(Baseline metrics recorded on Kaggle `T4 x2`. Run `notebooks_eval/Varmaan_Eval_Compare.ipynb` and `notebooks_swe/Varmaan_SWE_HumanEval.ipynb` to reproduce after training completes.)*
 
@@ -112,10 +111,10 @@ docker run -p 7860:7860 \
   varmaan-studio
 ```
 
-Run the full test suite and mock harness:
+Run the full test suite and deterministic self-test harness:
 ```bash
 python -B -m unittest discover -s tests -v
-python -B benchmarks/run_bench.py --mock
+python -B benchmarks/run_bench.py --self-test
 ```
 
 ---

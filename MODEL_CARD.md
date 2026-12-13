@@ -35,16 +35,18 @@ Varmaan is designed to navigate repositories safely under tight observation caps
 
 ---
 
-## Benchmarks (Base Devstral-24B vs. Varmaan-24B v18)
+## Benchmarks & Observed Training Metrics (Base Devstral-24B vs. Varmaan-24B v18)
+
+- **v18 Training Verified (`zerosg5/varmaan-qwen3-30b-coder-train`):** `1,002` validated trajectories (`717` `SWE-bench/SWE-smith-trajectories`, `149` `bigcode/bigcodebench`, `134` `deepmind/code_contests`, `2` persona), `120` QLoRA SFT steps (`37.8%` supervised response tokens), final `eval_loss: 0.2824` (`train_loss: 0.3362`).
 
 | Benchmark Suite | Base Devstral-24B (Observed) | Varmaan-24B v18 | Notes |
 |---|---:|---:|---|
-| HumanEval (40 tasks) | `40/40 (100.0%)` | *TBD (Pending v18 Eval)* | Single-pass Python code generation |
-| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` | *TBD (Pending v18 Eval)* | HTML5 Canvas + `node --check` |
-| 11-Task Category Suite | `8/11 (72.7%)` | *TBD (Pending v18 Eval)* | Bug Repair, Algorithms, Security, Multi-File |
-| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` | *TBD (Pending v18 Eval)* | Real GitHub repository `FAIL_TO_PASS` |
+| HumanEval (40 tasks) | `40/40 (100.0%)` | *Running on Kaggle* | Single-pass Python code generation |
+| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` | *Running on Kaggle* | HTML5 Canvas + `node --check` |
+| 11-Task Category Suite | `8/11 (72.7%)` | *Running on Kaggle* | Bug Repair, Algorithms, Security, Multi-File |
+| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` | *Running on Kaggle* | Real GitHub repository `FAIL_TO_PASS` |
 
-*(Base metrics above were recorded on Kaggle `T4 x2` before Version 18 evaluation.)*
+*(Baseline metrics recorded on Kaggle `T4 x2`; v18 benchmark runs are queued/executing on Kaggle.)*
 
 ---
 

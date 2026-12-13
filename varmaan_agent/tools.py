@@ -181,8 +181,8 @@ class WorkspaceTools:
             if name == "read_file":
                 return self.read_file(
                     str(args.get("path", "")),
-                    int(args.get("start_line", 1)),
-                    int(args.get("end_line", 150)),
+                    int(args.get("start_line") or 1),
+                    int(args.get("end_line") or 150),
                 )
             if name == "write_file":
                 return self.write_file(str(args.get("path", "")), str(args.get("content", "")))
@@ -197,8 +197,8 @@ class WorkspaceTools:
             if name == "web_search":
                 return self.web_search(
                     str(args.get("query", "")),
-                    scope=str(args.get("scope", "auto")),
-                    max_results=int(args.get("max_results", 5)),
+                    scope=str(args.get("scope") or "auto"),
+                    max_results=int(args.get("max_results") or 5),
                 )
             if name == "web_fetch":
                 return self.web_fetch(str(args.get("url", "")))
