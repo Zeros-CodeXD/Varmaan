@@ -59,15 +59,15 @@ ollama create varmaan-24b -f export/Modelfile
 ollama run varmaan-24b
 ```
 
-### 2. Launch Varmaan Studio Web UI (Local Ollama + 5/24h Cloud Beta)
-```bash
-python varmaan_agent/studio_server.py --port 7860
+### 2. Python & OpenAI-Compatible API (`Ollama` / `vLLM` / `llama.cpp`)
+```python
+from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent
+
+client = OpenAICompatClient(base_url="http://127.0.0.1:11434/v1", model="varmaan-24b")
+agent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)
+result = agent.run("Fix failing tests", verify_command="pytest -q")
 ```
-Open `http://127.0.0.1:7860` to use:
-- **Local Ollama** (unlimited real streaming chat & Repo Agent connected to `http://127.0.0.1:11434/v1`)
-- **Cloud Beta** (`5 runs / 24h` rolling cookie + IP rate-limited mode when `VARMAAN_BETA_BASE_URL` is configured)
-- **Live Web Search & Docs Fetch** (toggle in composer; SSRF-hardened StackOverflow, GitHub, PyPI, Wikipedia + docs extraction)
-- **Session Memory Graph & Code Canvas** (auto-tracked topics/files across turns plus sandboxed test execution)
+Set `VARMAAN_BASE_URL` and `VARMAAN_API_KEY` to point the CLI or Python API at any local Ollama instance or hosted OpenAI-compatible GPU server.
 
 ### 3. CLI Agent Loop (with Optional Web Search)
 ```bash

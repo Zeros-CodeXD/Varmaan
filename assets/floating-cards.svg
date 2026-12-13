@@ -51,11 +51,11 @@
   <g class="c4">
     <g transform="translate(848, 16)">
       <rect width="264" height="142" rx="14" fill="#151619" stroke="#282a30"/>
-      <text x="20" y="34" fill="#ea8c3c" font-size="12" font-weight="600" class="sans">Studio UI</text>
-      <text x="20" y="61" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">Live Web Interface</text>
-      <text x="20" y="87" fill="#9ca3af" font-size="12.5" class="sans">SSE streaming, Memory Graph,</text>
-      <text x="20" y="105" fill="#9ca3af" font-size="12.5" class="sans">CSRF + 5/24h beta quota.</text>
-      <text x="20" y="128" fill="#71717a" font-size="11.5" class="sans">Ollama + Cloud Beta</text>
+      <text x="20" y="34" fill="#ea8c3c" font-size="12" font-weight="600" class="sans">API &amp; CLI</text>
+      <text x="20" y="61" fill="#f4f4f5" font-size="16" font-weight="600" class="sans">OpenAI-Compat Runtime</text>
+      <text x="20" y="87" fill="#9ca3af" font-size="12.5" class="sans">CLI agent loop, SSE streaming,</text>
+      <text x="20" y="105" fill="#9ca3af" font-size="12.5" class="sans">Tekken + XML fallback.</text>
+      <text x="20" y="128" fill="#71717a" font-size="11.5" class="sans">Ollama · vLLM · llama.cpp</text>
     </g>
   </g>
 </svg>

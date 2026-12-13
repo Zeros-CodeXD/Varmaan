@@ -9,9 +9,9 @@
   <a href="docs/index.html"><img src="https://img.shields.io/badge/Site-Project_Page-ea8c3c?style=flat-square" alt="Project Page"/></a>
 </p>
 
-**Varmaan** is an open-weight, Apache-2.0 software engineering agent runtime, post-training pipeline, and browser Studio built around [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507).
+**Varmaan** is an open-weight, Apache-2.0 software engineering agent runtime, post-training pipeline, and OpenAI-compatible CLI + Python API built around [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507).
 
-It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output), verified multi-turn dataset construction, dual-T4 QLoRA SFT + execution-verified GRPO training, and a zero-dependency local web Studio backed by real Ollama or OpenAI-compatible GPU endpoints.
+It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output), verified multi-turn dataset construction, dual-T4 QLoRA SFT + execution-verified DPO/GRPO training, and a zero-dependency CLI &amp; API client compatible with Ollama, vLLM, and llama.cpp.
 
 <div align="center">
   <img src="assets/floating-cards.svg" alt="Varmaan Core Subsystems" width="100%"/>
@@ -21,7 +21,7 @@ It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output
 
 ## Quickstart
 
-Core runtime tools, benchmarks, and Varmaan Studio require **Python 3.11+ standard library only** (zero mandatory `pip` dependencies).
+Core runtime tools, CLI, API client, and benchmarks require **Python 3.11+ standard library only** (zero mandatory `pip` dependencies).
 
 ```bash
 git clone https://github.com/Zeros-CodeXD/varmaan.git
@@ -29,23 +29,26 @@ cd varmaan
 pip install -e .
 ```
 
-### 1. Run Varmaan Studio (Local Browser UI)
+### 1. Run the Coding Agent CLI
 ```bash
-varmaan-studio --port 7860
-# or: python varmaan_agent/studio_server.py --port 7860
-```
-Open `http://127.0.0.1:7860`:
-- **Local Ollama:** Unlimited SSE streaming chat and sandboxed Repo Agent runs connected to `http://127.0.0.1:11434/v1`.
-- **Cloud Beta (`5 uses / 24h`):** Rolling HMAC cookie + IP rate-limited mode enabled when `VARMAAN_BETA_BASE_URL` is configured.
-- **Web Search Toggle:** Enables `web_search` and SSRF-hardened `web_fetch` with inline source citations.
-
-### 2. Run the Coding Agent CLI
-```bash
-# Offline sandboxed repo repair
+# Offline sandboxed repo repair (uses VARMAAN_BASE_URL or local Ollama http://127.0.0.1:11434/v1)
 varmaan --repo /path/to/repo --task "Fix failing cache eviction tests" --verify "pytest -q"
 
 # With live web search & docs fetch enabled
 varmaan --repo /path/to/repo --task "Upgrade FastAPI lifespan handler" --verify "pytest -q" --web
+```
+
+### 2. Python & OpenAI-Compatible API Usage
+```python
+from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent
+
+client = OpenAICompatClient(
+    base_url="http://127.0.0.1:11434/v1",
+    model="varmaan-24b",
+)
+agent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)
+result = agent.run("Fix failing cache eviction tests", verify_command="pytest -q")
+print(result.success, result.final_message)
 ```
 
 ---
@@ -75,7 +78,7 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 | `list_files`, `search_code`, `read_file` | Always enabled | Workspace-confined; `150` lines / `4,000` chars cap |
 | `patch_file`, `write_file` | Always enabled | Unique snippet check; `.git/` & traversal blocked |
 | `run_command` | Always enabled | Secret-stripped subprocess env (`dataset/sandbox.py`) |
-| `web_search`, `web_fetch` | Opt-in (`--web` / Studio toggle) | Blocks private/loopback/octal/integer IPs & 3xx SSRF redirects |
+| `web_search`, `web_fetch` | Opt-in (`--web`) | Blocks private/loopback/octal/integer IPs & 3xx SSRF redirects |
 
 ### Post-Training Pipeline (`v18` Completed SFT Run)
 1. **Verified Dataset (`dataset/build_varmaan_dataset.py`):**
@@ -100,18 +103,9 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 
 ---
 
-## Deployment (Docker & Tests)
+## Tests & Self-Verification
 
-```bash
-# Public Studio container (binds 0.0.0.0:7860 with SSRF private-target protection enabled)
-docker build -t varmaan-studio .
-docker run -p 7860:7860 \
-  -e VARMAAN_BETA_BASE_URL="https://your-gpu-endpoint/v1" \
-  -e VARMAAN_BETA_MODEL="varmaan-devstral-24b" \
-  varmaan-studio
-```
-
-Run the full test suite and deterministic self-test harness:
+Run the full unit/security test suite and deterministic self-test harness:
 ```bash
 python -B -m unittest discover -s tests -v
 python -B benchmarks/run_bench.py --self-test
@@ -122,16 +116,16 @@ python -B benchmarks/run_bench.py --self-test
 ## Repository Layout
 ```text
 varmaan/
-├── varmaan_agent/      # Core loop, Tekken parser, sandbox tools, SSRF-safe web tools, Studio server & UI
+├── varmaan_agent/      # Core loop, Tekken parser, sandbox tools, SSRF-safe web tools, OpenAI-compat API client
 ├── dataset/            # SWE-smith/BigCodeBench/CodeContests builder + subprocess sandbox
-├── training/           # Multi-GPU SFT, GRPO RLVR, Modelfile export, side-by-side eval scripts
+├── training/           # Multi-GPU SFT, DPO/GRPO RLVR, Modelfile export, side-by-side eval scripts
 ├── benchmarks/         # Deterministic category benchmark suite
 ├── notebooks*/         # Turnkey Kaggle T4 x2 training and evaluation notebooks
 ├── scripts/            # Model weights downloader & Ollama Modelfile generator
 ├── weights/            # Excluded weight drop-in folder + Modelfile.template
 ├── docs/               # GitHub Pages showcase site
 ├── assets/             # Animated vector banners & subsystem cards
-└── tests/              # Unit, security (SSRF/CSRF/path), and Studio integration tests
+└── tests/              # Unit and security (SSRF, sandbox, path isolation) tests
 ```
 
 ## License & Security

@@ -45,7 +45,7 @@
   </g>
 
   <text x="52" y="152" fill="#f4f4f5" font-size="42" font-weight="700" letter-spacing="-1.0" class="sans">Varmaan <tspan fill="#ea8c3c">24B</tspan></text>
-  <text x="52" y="185" fill="#b4b7c0" font-size="16" class="sans">Open-weight coding model, QLoRA + GRPO pipeline, and sandboxed Studio.</text>
+  <text x="52" y="185" fill="#b4b7c0" font-size="16" class="sans">Open-weight coding model, QLoRA + DPO pipeline, and CLI + API runtime.</text>
 
   <g transform="translate(52, 224)">
     <rect width="206" height="32" rx="10" fill="#18191d" stroke="#2d2e34"/>

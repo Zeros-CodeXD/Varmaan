@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
-  <title>Varmaan 24B - Coding Agent &amp; Studio</title>
+  <title>Varmaan 24B - Coding Agent CLI &amp; API</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
   <link rel="shortcut icon" href="favicon.svg"/>
   <style>
@@ -171,7 +171,7 @@
         <h1>Agentic coding tools for <span>Varmaan 24B</span>.</h1>
         <p class="lead">
           Post-trained on Devstral-Small-2507 using condensed SWE-smith tool traces,
-          sandboxed GRPO verification, live docs search, and a local browser Studio.
+          sandboxed verification, live docs search, and an OpenAI-compatible CLI &amp; API runtime.
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quickstart">Install &amp; Run</a>
@@ -214,10 +214,10 @@
     <section id="quickstart" class="panel">
       <div class="tab-bar">
         <div class="tabs">
-          <button class="tab active" data-cmd="install">CLI &amp; Studio</button>
+          <button class="tab active" data-cmd="install">CLI Quickstart</button>
           <button class="tab" data-cmd="weights">Download Weights</button>
           <button class="tab" data-cmd="web">Agent + Web Search</button>
-          <button class="tab" data-cmd="docker">Docker Deploy</button>
+          <button class="tab" data-cmd="api">Python &amp; API</button>
         </div>
         <button class="copy-btn" id="copyCmdBtn">Copy</button>
       </div>
@@ -245,9 +245,9 @@
         <p>Assistant-masked SFT followed by execution-checked GRPO on dual T4 GPUs.</p>
       </div>
       <div class="mini-card">
-        <span class="tag-pill">studio_server</span>
-        <h3>Browser Studio</h3>
-        <p>Ollama and Cloud Beta backends, SSE streaming, Memory Graph, and 5/24h rolling quota.</p>
+        <span class="tag-pill">openai_compat</span>
+        <h3>CLI &amp; API Client</h3>
+        <p>Connects to Ollama, vLLM, or llama.cpp endpoints via SSE chat_stream and tool schemas.</p>
       </div>
     </section>
 
@@ -300,10 +300,10 @@
 
   <script>
     const SNIPPETS = {
-      install: `git clone https://github.com/Zeros-CodeXD/varmaan.git\ncd varmaan && pip install -e .\n\n# Start Varmaan Studio (http://127.0.0.1:7860)\nvarmaan-studio --port 7860`,
-      weights: `# Pull trained v18 weights directly from Kaggle training output:\npython scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
+      install: `git clone https://github.com/Zeros-CodeXD/varmaan.git\ncd varmaan && pip install -e .\n\n# Run the agent CLI on any repository\nvarmaan --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q"`,
+      weights: `# Pull trained weights directly from Kaggle training output:\npython scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
       web: `varmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
-      docker: `docker build -t varmaan-studio .\ndocker run -p 7860:7860 \\\n  -e VARMAAN_BETA_BASE_URL="https://your-gpu-endpoint/v1" \\\n  -e VARMAAN_BETA_MODEL="varmaan-devstral-24b" \\\n  varmaan-studio`
+      api: `from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent\n\nclient = OpenAICompatClient(base_url="http://127.0.0.1:11434/v1", model="varmaan-24b")\nagent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)\nresult = agent.run("Fix failing cache eviction tests", verify_command="pytest -q")`
     };
     let activeKey = "install";
     const codeEl = document.getElementById("cmdCode");
