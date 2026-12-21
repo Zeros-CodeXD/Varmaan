@@ -16,7 +16,7 @@ tags:
 
 # Varmaan-24B (`v19 SFT+DPO`, Devstral-Small-2507 Derivative)
 
-**Varmaan-24B** is an open-weights, Apache-2.0 agentic software engineering LoRA adapter fine-tuned on top of [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507) using uncontaminated execution-verified trajectories and a device-safe pure-PyTorch offline DPO pass.
+**Varmaan-24B** is an open-weights, Apache-2.0 agentic software engineering LoRA adapter published at [`ZerosCODEXD/varmaan-24b-v1-lora`](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora), fine-tuned on top of [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507) using uncontaminated execution-verified trajectories and a device-safe pure-PyTorch offline DPO pass.
 
 Varmaan is designed to navigate repositories safely under tight observation caps (`150` lines / `4,000` chars per tool result), locate root causes with targeted reads, apply surgical patches, and verify every edit against real unit tests or compilers before concluding.
 
@@ -64,8 +64,8 @@ Recorded from `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark` (v8, fixe
 
 ### 1. Download Weights & Run Locally with Ollama
 ```bash
-pip install kaggle
-python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
+pip install -e ".[download]"
+python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b
 ollama run varmaan-24b
 ```
 

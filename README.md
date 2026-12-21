@@ -7,6 +7,7 @@
   <img src="https://img.shields.io/badge/Python-3.11%2B-27272a?style=flat-square" alt="Python 3.11+"/>
   <img src="https://img.shields.io/badge/Base-Devstral--Small--2507-18191c?style=flat-square" alt="Base Model Devstral-Small-2507"/>
   <img src="https://img.shields.io/badge/Release-v0.3.0_(v19_SFT%2BDPO)-ea8c3c?style=flat-square" alt="Release v0.3.0"/>
+  <a href="https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora"><img src="https://img.shields.io/badge/Hugging_Face-varmaan--24b--v1--lora-ffd21e?style=flat-square&logo=huggingface&logoColor=18191c" alt="Hugging Face Weights"/></a>
   <a href="https://zeros-codexd.github.io/Varmaan/"><img src="https://img.shields.io/badge/Site-Project_Page-18191c?style=flat-square" alt="Project Page"/></a>
 </p>
 
@@ -56,16 +57,23 @@ print(result.success, result.final_message)
 
 ## Downloading Released Weights (`v19 SFT+DPO`)
 
-Large weight binaries (`*.safetensors`, `*.gguf`) are excluded from git by `.gitignore` and hosted on Kaggle (`zerosg5/varmaan-devstral-dpo-only`). Fetch the exported `v19 SFT+DPO` LoRA adapter and `Modelfile` directly into [`weights/`](weights/README.md):
+Large weight binaries (`*.safetensors`, `*.gguf`) are excluded from git by `.gitignore` and published publicly on **[Hugging Face (`ZerosCODEXD/varmaan-24b-v1-lora`)](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora)** (with Kaggle mirror `zerosg5/varmaan-devstral-dpo-only`).
 
+### Option 1 — Download From Hugging Face (Recommended)
+```bash
+pip install -e ".[download]"
+python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b
+```
+
+### Option 2 — Download From Kaggle Output Mirror
 ```bash
 pip install kaggle
 python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
 ```
 
-Or download the Kaggle output bundle without auto-creating the Ollama tag:
+Or download without auto-creating the Ollama tag:
 ```bash
-python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only
+python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora
 cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run varmaan-24b
 ```
 
