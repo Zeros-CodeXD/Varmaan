@@ -8,6 +8,7 @@ from typing import Any
 
 from dataset.sandbox import run_sandboxed_subprocess
 from .repo_map import SKIP_DIRS, iter_repo_files
+from .ui_inspect import inspect_ui_target
 from .web_tools import fetch_web_document, format_search_results, search_web_live
 
 MAX_TOOL_OUTPUT_LINES = 150
@@ -171,6 +172,14 @@ class WorkspaceTools:
         body = f"URL: {doc['url']} ({doc['content_type']})\n\n{doc['text']}"
         return truncate_tool_output(body, hint="Read a narrower URL or docs page.")
 
+    def inspect_ui(self, path: str, save_screenshots: bool = False) -> str:
+        target = self._safe_path(path, allow_root=False)
+        if not target.is_file():
+            return f"File not found: {path}"
+        ss_dir = (self.root / ".varmaan_ui_shots") if save_screenshots else None
+        report = inspect_ui_target(target, screenshot_dir=ss_dir, stem=target.stem)
+        return truncate_tool_output(report.to_observation(), hint="Fix reported UI/UX issues and re-run inspect_ui.")
+
     def dispatch(self, name: str, args: dict[str, Any]) -> str:
         """Execute a named tool safely and return a compact observation string."""
         try:
@@ -202,6 +211,11 @@ class WorkspaceTools:
                 )
             if name == "web_fetch":
                 return self.web_fetch(str(args.get("url", "")))
+            if name == "inspect_ui":
+                return self.inspect_ui(
+                    str(args.get("path", "")),
+                    save_screenshots=bool(args.get("save_screenshots", False)),
+                )
             return f"Unknown tool: {name}"
         except Exception as exc:
             return f"Tool error ({name}): {exc}"
@@ -326,4 +340,22 @@ WEB_TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
-ALL_TOOL_DEFINITIONS: list[dict[str, Any]] = [*TOOL_DEFINITIONS, *WEB_TOOL_DEFINITIONS]
+UI_TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "inspect_ui",
+            "description": "Audit a local HTML file for console errors, desktop/mobile overflow, WCAG contrast, accessibility, motion, and anti-AI-slop quality (uses Playwright Chromium when installed, else static HTML/CSS audit).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "save_screenshots": {"type": "boolean"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+]
+
+ALL_TOOL_DEFINITIONS: list[dict[str, Any]] = [*TOOL_DEFINITIONS, *WEB_TOOL_DEFINITIONS, *UI_TOOL_DEFINITIONS]

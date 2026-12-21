@@ -16,6 +16,7 @@ from dataset.build_varmaan_dataset import (  # noqa: E402
     _build_stdin_stdout_harness,
     _convert_swe_smith_trajectory,
     _extract_prime_cases,
+    _iter_realistic_bugs,
     build_bugfix_hf_trace,
     build_dataset,
     build_direct_code_completion_trace,
@@ -37,6 +38,7 @@ from training.train_varmaan import (  # noqa: E402
     build_modelfile_text,
     compute_reward_signals,
     detect_hardware_plan,
+    validate_dpo_dataset,
     main as train_main,
 )
 from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent, compact_messages_for_model, parse_tool_calls  # noqa: E402
@@ -461,6 +463,327 @@ class TestVarmaanPhase2Phase3(unittest.TestCase):
         self.assertEqual(plan["lora_alpha"], plan["lora_r"])
         self.assertFalse(plan["use_rslora"])
         self.assertEqual(train_main(["--stage", "dpo", "--dry-run", "--dataset", str(ROOT_DIR / "tests" / "test_phase2_phase3.py")]), 0)
+
+        # Verify multi-mutation bug generator for DPO
+        bugs = _iter_realistic_bugs("def check(x):\n    if x >= 0:\n        return True\n    return False\n")
+        self.assertGreaterEqual(len(bugs), 3)
+
+        # Verify _tokenize_with_assistant_mask ONLY injects tools= for tool-using conversations
+        seen_tools_flags: list[bool] = []
+
+        class _TrackTok:
+            def apply_chat_template(self, seq, tools=None, tokenize=True, add_generation_prompt=False):
+                seen_tools_flags.append(tools is not None)
+                return [1] * (len(seq) * 4 + (2 if add_generation_prompt else 0))
+
+        _ = _tokenize_with_assistant_mask(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello world"}],
+            _TrackTok(),
+            128,
+        )
+        self.assertTrue(seen_tools_flags)
+        self.assertFalse(any(seen_tools_flags))
+
+        seen_tools_flags.clear()
+        _ = _tokenize_with_assistant_mask(
+            [
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "fix"},
+                {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "function": {"name": "list_files", "arguments": {}}}]},
+                {"role": "tool", "tool_call_id": "c1", "name": "list_files", "content": "a.py"},
+                {"role": "assistant", "content": "done"},
+            ],
+            _TrackTok(),
+            128,
+        )
+        self.assertTrue(seen_tools_flags)
+        self.assertTrue(all(seen_tools_flags))
+
+        # Verify DPO dataset validator + --smoke-test-dpo (direct + tool pairs)
+        with tempfile.TemporaryDirectory() as tmp:
+            dpo_file = Path(tmp) / "varmaan_dpo.jsonl"
+            dpo_file.write_text(
+                "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "task_id": "d1",
+                                "language": "python",
+                                "use_tools": False,
+                                "prompt": [{"role": "user", "content": "Write f"}],
+                                "chosen": [{"role": "assistant", "content": "```python\ndef f(): return 1\n```"}],
+                                "rejected": [{"role": "assistant", "content": "```python\ndef f(): return 0\n```"}],
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "task_id": "t1",
+                                "language": "python",
+                                "use_tools": True,
+                                "prompt": [{"role": "user", "content": "Fix f"}],
+                                "chosen": [{"role": "assistant", "content": '[TOOL_CALLS]write_file[ARGS]{"path":"f.py","content":"x=1"}</s>'}],
+                                "rejected": [{"role": "assistant", "content": '[TOOL_CALLS]write_file[ARGS]{"path":"f.py","content":"x=0"}</s>'}],
+                            }
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            val_dpo = validate_dpo_dataset(dpo_file)
+            self.assertTrue(val_dpo["ok"])
+            self.assertEqual(val_dpo["direct_pairs"], 1)
+            self.assertEqual(val_dpo["tool_pairs"], 1)
+            self.assertEqual(train_main(["--smoke-test-dpo", "--dpo-dataset", str(dpo_file)]), 0)
+
+            # Verify consecutive no-tool-call cap stops early instead of burning 16 steps
+            ws_nt = Path(tmp) / "nt_ws"
+            ws_nt.mkdir()
+            (ws_nt / "t.py").write_text("assert False\n", encoding="utf-8")
+            res_nt = VarmaanAgent(ws_nt, lambda msgs, tools=None: {"role": "assistant", "content": "echo traceback"}, max_steps=16).run(
+                "Fix t.py", verify_command="python t.py"
+            )
+            self.assertFalse(res_nt.success)
+            self.assertEqual(res_nt.steps_used, 3)
+
+            # Verify repeated failing patch_file triggers [LOOP_GUARD]
+            ws_pf = Path(tmp) / "pf_ws"
+            ws_pf.mkdir()
+            (ws_pf / "p.py").write_text("def g(): return 1\n", encoding="utf-8")
+            pf_guard = {"hit": False}
+            pf_turn = {"n": 0}
+
+            def bad_patch_chat(msgs, tools=None):
+                pf_turn["n"] += 1
+                if any("[LOOP_GUARD]" in str(m.get("content", "")) for m in msgs):
+                    pf_guard["hit"] = True
+                    return {"role": "assistant", "content": "Stopping patch loop."}
+                return {
+                    "role": "assistant",
+                    "content": '[TOOL_CALLS]patch_file[ARGS]{"path":"p.py","target":"NONEXISTENT","replacement":"x"}</s>',
+                }
+
+            VarmaanAgent(ws_pf, bad_patch_chat, max_steps=6).run("Patch p.py")
+            self.assertTrue(pf_guard["hit"])
+
+    def test_no_curated_benchmark_leakage_and_dpo_diff_window(self) -> None:
+        import re
+        from benchmarks.tasks import TASKS
+        from dataset.build_varmaan_dataset import _CURATED_AGENTIC_PROBS
+
+        bench_ids = {t.task_id for t in TASKS}
+        bench_files = {Path(t.target_file).name for t in TASKS}
+        sym_re = re.compile(r"\b(?:def|class|function)\s+([A-Za-z_][A-Za-z0-9_]{3,})\s*[\(:]")
+        bench_syms = {
+            m
+            for t in TASKS
+            for src in t.starter_files.values()
+            for m in sym_re.findall(src)
+            if m not in {"__init__", "setUp", "tearDown"}
+        }
+
+        self.assertGreaterEqual(len(_CURATED_AGENTIC_PROBS), 6)
+        for prob in _CURATED_AGENTIC_PROBS:
+            self.assertNotIn(prob["task_id"], bench_ids)
+            self.assertNotIn(Path(prob["target_file"]).name, bench_files)
+            ref_syms = set(sym_re.findall(str(prob.get("reference_code") or "")))
+            self.assertEqual(ref_syms & bench_syms, set(), f"Symbol leakage in {prob['task_id']}: {ref_syms & bench_syms}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_dpo = Path(tmp) / "bad_dpo.jsonl"
+            prefix = "a" * 1900
+            bad_dpo.write_text(
+                json.dumps(
+                    {
+                        "task_id": "trunc",
+                        "language": "python",
+                        "use_tools": False,
+                        "prompt": [{"role": "user", "content": "Fix"}],
+                        "chosen": [{"role": "assistant", "content": prefix + "_GOOD"}],
+                        "rejected": [{"role": "assistant", "content": prefix + "_BAD"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            res = validate_dpo_dataset(bad_dpo)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["invalid"], 1)
+
+    def test_upgraded_eval_leakage_guard_mbpp_paired_metrics_and_dpo_dryrun(self) -> None:
+        from training.eval_swe_humaneval import (
+            _compute_paired_metrics,
+            _extract_mbpp_example_assertion,
+            _extract_mbpp_test_script,
+            _filter_held_out,
+            _grade_mbpp_sample,
+            _load_training_exclusions,
+            main as eval_main,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tr_path = Path(tmp) / "varmaan_train.jsonl"
+            tr_path.write_text(
+                json.dumps(
+                    {
+                        "task_id": "mbpp_test_602",
+                        "messages": [{"role": "user", "content": "Write a Python function to duplicate strings."}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            ex_ids, ex_hashes = _load_training_exclusions(str(tr_path))
+            eval_rows = [
+                {"task_id": "Mbpp/602", "prompt": "Different phrasing"},
+                {"task_id": "HumanEval/602", "prompt": "Unrelated HumanEval prompt"},
+                {"task_id": "Mbpp/999", "prompt": "  write a python function   to duplicate strings. "},
+                {"task_id": "Mbpp/777", "prompt": "Completely held out task"},
+            ]
+            kept, skipped = _filter_held_out(eval_rows, ex_ids, ex_hashes, prompt_key="prompt")
+            self.assertEqual(skipped, 2)
+            self.assertEqual([r["task_id"] for r in kept], ["HumanEval/602", "Mbpp/777"])
+
+            # Verify MBPP grading with both EvalPlus test + imports and test_list fallback
+            script = _extract_mbpp_test_script({"test_imports": ["import math"], "test": "assert math.isqrt(16) == sq_root(16)"})
+            self.assertTrue(_grade_mbpp_sample("```python\nimport math\ndef sq_root(x): return int(math.sqrt(x))\n```", script)[0])
+            ok_bad, err_bad = _grade_mbpp_sample("```python\ndef sq_root(x): return x\n```", script)
+            self.assertFalse(ok_bad)
+            self.assertTrue(len(err_bad) > 0)
+            list_script = _extract_mbpp_test_script({"test_list": ["assert dbl(3) == 6", "assert dbl(0) == 0"]})
+            self.assertTrue(_grade_mbpp_sample("def dbl(n): return n * 2", list_script)[0])
+            # Verify EvalPlus-style test (def assertion(...) with no top-level assert) still extracts test_list[0]
+            ep_row = {"test_list": ["assert similar_elements((1,2),(2,3)) == (2,)"], "test": "def assertion(out, exp): assert out == exp"}
+            self.assertEqual(_extract_mbpp_example_assertion(ep_row, ep_row["test"]), "assert similar_elements((1,2),(2,3)) == (2,)")
+
+            # Verify paired flip matrix math
+            paired = _compute_paired_metrics(
+                [{"task_id": "a", "passed": False}, {"task_id": "b", "passed": True}, {"task_id": "c", "passed": True}, {"task_id": "d", "passed": False}],
+                [{"task_id": "a", "passed": True}, {"task_id": "b", "passed": True}, {"task_id": "c", "passed": False}, {"task_id": "d", "passed": False}],
+            )
+            self.assertEqual(paired["flipped_win"], 1)
+            self.assertEqual(paired["flipped_loss"], 1)
+            self.assertEqual(paired["net_gain"], 0)
+            self.assertEqual(paired["both_pass"], 1)
+            self.assertEqual(paired["both_fail"], 1)
+
+            # Verify upgraded eval dry-run defaults exclude slow sympy
+            self.assertEqual(eval_main(["--dry-run", "--train-jsonl", str(tr_path)]), 0)
+
+            # Verify --dry-run --stage dpo validates dpo_dataset (not SFT dataset)
+            dpo_ok = Path(tmp) / "ok_dpo.jsonl"
+            dpo_ok.write_text(
+                json.dumps(
+                    {
+                        "task_id": "d1",
+                        "language": "python",
+                        "use_tools": False,
+                        "prompt": [{"role": "user", "content": "Fix f"}],
+                        "chosen": [{"role": "assistant", "content": "```python\ndef f(): return 1\n```"}],
+                        "rejected": [{"role": "assistant", "content": "```python\ndef f(): return 0\n```"}],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(train_main(["--dry-run", "--stage", "dpo", "--dpo-dataset", str(dpo_ok)]), 0)
+
+    def test_dpo_device_safe_concatenated_forward_alignment(self) -> None:
+        from types import SimpleNamespace
+        from training.train_varmaan import _wrap_device_safe_trainer
+
+        class _FakeTensor:
+            def __init__(self, val: float, device: str) -> None:
+                self.val = val
+                self.device = device
+
+            def to(self, dev: str) -> "_FakeTensor":
+                return _FakeTensor(self.val, dev)
+
+        class _FakeDPOBase:
+            def __init__(self) -> None:
+                self.args = SimpleNamespace(device="cuda:0", fp16=True, bf16=False)
+
+            def concatenated_forward(self, model, batch, **kwargs):
+                return {"chosen_logps": _FakeTensor(-1.2, "cuda:1"), "rejected_logps": _FakeTensor(-2.4, "cuda:1")}
+
+            def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
+                return (inputs["ref_chosen_logps"].device, inputs["ref_rejected_logps"].device)
+
+        wrapped = _wrap_device_safe_trainer(_FakeDPOBase)()
+        out = wrapped.concatenated_forward(None, {})
+        self.assertEqual(out["chosen_logps"].device, "cuda:0")
+        self.assertEqual(out["rejected_logps"].device, "cuda:0")
+        ref_devs = wrapped.compute_loss(
+            None,
+            {"ref_chosen_logps": _FakeTensor(-1.0, "cuda:1"), "ref_rejected_logps": _FakeTensor(-2.0, "cuda:1")},
+        )
+        self.assertEqual(ref_devs, ("cuda:0", "cuda:0"))
+
+    def test_pure_pytorch_dpo_tokenizer_and_loop(self) -> None:
+        from training.train_varmaan import _run_pure_dpo_loop, _tokenize_dpo_pair
+
+        class _WordTok:
+            eos_token_id = 99
+
+            def encode(self, text: str, add_special_tokens: bool = False) -> list[int]:
+                return [min(15, (ord(ch) % 14) + 1) for ch in text]
+
+        pair = _tokenize_dpo_pair("0123456789abcdef", "good", "bad!", _WordTok(), max_prompt_len=6, max_comp_len=4)
+        self.assertIsNotNone(pair)
+        assert pair is not None
+        self.assertEqual(pair["prompt_len"], 6)
+        # Keep-end truncation must retain the tail of the prompt
+        self.assertEqual(pair["chosen_ids"][:6], _WordTok().encode("abcdef"))
+        self.assertEqual(pair["chosen_ids"][-1], 99)
+
+        try:
+            import torch
+            import torch.nn as nn
+        except ImportError:
+            return
+
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+
+        class _TinyLoRA(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.emb = nn.Embedding(100, 8)
+                self.head = nn.Linear(8, 100)
+                self.disabled = False
+                self.saved_dirs: list[str] = []
+
+            @contextmanager
+            def disable_adapter(self):
+                prev = self.disabled
+                self.disabled = True
+                try:
+                    yield
+                finally:
+                    self.disabled = prev
+
+            def forward(self, input_ids, attention_mask=None, use_cache=False):
+                h = self.emb(input_ids)
+                if self.disabled:
+                    h = h.detach() * 0.5
+                return SimpleNamespace(logits=self.head(h))
+
+            def save_pretrained(self, path: str) -> None:
+                self.saved_dirs.append(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            model = _TinyLoRA()
+            pairs = [
+                {"key": "p0", "chosen_ids": [1, 2, 3, 4, 99], "rejected_ids": [1, 2, 5, 6, 99], "prompt_len": 2},
+                {"key": "p1", "chosen_ids": [2, 3, 4, 7, 99], "rejected_ids": [2, 3, 8, 9, 99], "prompt_len": 2},
+            ]
+            res = _run_pure_dpo_loop(model, pairs, Path(tmp), beta=0.1, lr=1e-2, grad_accum=2, max_steps=1, use_fp16=False)
+            self.assertEqual(res["steps"], 1)
+            self.assertEqual(res["pairs_used"], 2)
+            self.assertTrue((Path(tmp) / "ref_logps_cache.json").exists())
+            cache = json.loads((Path(tmp) / "ref_logps_cache.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(cache.keys()), {"p0", "p1"})
 
 
 if __name__ == "__main__":

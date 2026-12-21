@@ -124,7 +124,7 @@ def _extract_html(text: str) -> str:
 
 def _load_base_model(model_name: str, plan: dict[str, Any]) -> tuple[Any, Any]:
     import torch  # type: ignore
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig  # type: ignore
+    from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig  # type: ignore
 
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     offload_dir = Path(os.getenv("TMPDIR", "/tmp")) / "varmaan_eval_offload"
@@ -142,20 +142,33 @@ def _load_base_model(model_name: str, plan: dict[str, Any]) -> tuple[Any, Any]:
 
     low_gpu = bool(plan.get("vram_gb")) and max(plan["vram_gb"]) < 20.0
     compute_dtype = torch.float16 if low_gpu else torch.bfloat16
-    bnb_cfg = BitsAndBytesConfig(
-        load_in_4bit=True,
-        bnb_4bit_quant_type="nf4",
-        bnb_4bit_use_double_quant=True,
-        bnb_4bit_compute_dtype=compute_dtype,
-    )
+    cfg = AutoConfig.from_pretrained(model_name, trust_remote_code=True)
+    has_prequant = getattr(cfg, "quantization_config", None) is not None
+    import inspect
+
+    fp_sig = inspect.signature(AutoModelForCausalLM.from_pretrained)
+    dtype_kw = "dtype" if "dtype" in fp_sig.parameters else "torch_dtype"
     load_kwargs: dict[str, Any] = {
         "trust_remote_code": True,
-        "quantization_config": bnb_cfg,
-        "dtype": compute_dtype,
+        dtype_kw: compute_dtype,
         "device_map": "balanced" if plan["gpu_count"] > 1 else "auto",
         "low_cpu_mem_usage": True,
         "offload_folder": str(offload_dir),
     }
+    if has_prequant:
+        qcfg = cfg.quantization_config
+        if isinstance(qcfg, dict) and low_gpu:
+            qcfg["bnb_4bit_compute_dtype"] = "float16"
+        elif low_gpu and hasattr(qcfg, "bnb_4bit_compute_dtype"):
+            qcfg.bnb_4bit_compute_dtype = torch.float16
+        load_kwargs["config"] = cfg
+    else:
+        load_kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=compute_dtype,
+        )
     if plan.get("max_memory"):
         load_kwargs["max_memory"] = plan["max_memory"]
 

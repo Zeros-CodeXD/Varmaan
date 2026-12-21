@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import inspect
 import json
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 from typing import Any
 
@@ -63,7 +65,7 @@ def _prune_old_checkpoints(ckpt_root: Path) -> int:
     removed = 0
     if not ckpt_root.exists():
         return 0
-    for stage_dir in (ckpt_root, ckpt_root / "sft", ckpt_root / "grpo"):
+    for stage_dir in (ckpt_root, ckpt_root / "sft", ckpt_root / "grpo", ckpt_root / "dpo"):
         if not stage_dir.is_dir():
             continue
         ckpts = []
@@ -395,10 +397,10 @@ def _load_model_and_tokenizer(model_name: str, plan: dict[str, Any], adapter_pat
             if tight_gpu and hasattr(qcfg, "bnb_4bit_compute_dtype"):
                 qcfg.bnb_4bit_compute_dtype = torch.float16
         if tight_gpu:
-            if hasattr(cfg, "torch_dtype"):
-                cfg.torch_dtype = torch.float16
             if hasattr(cfg, "dtype"):
                 cfg.dtype = "float16"
+            elif hasattr(cfg, "torch_dtype"):
+                cfg.torch_dtype = torch.float16
         load_kwargs["config"] = cfg
     else:
         load_kwargs["quantization_config"] = BitsAndBytesConfig(
@@ -584,14 +586,50 @@ def _wrap_device_safe_trainer(base_cls: Any, use_base_trainer_loss: bool = False
                 return (all_logps, all_ents, None)
             return (all_logps, all_ents)
 
+        def _move_to_dev(self, val: Any, target_dev: Any) -> Any:
+            if hasattr(val, "device") and hasattr(val, "to") and val.device != target_dev:
+                return val.to(target_dev)
+            if isinstance(val, dict):
+                return {k: self._move_to_dev(v, target_dev) for k, v in val.items()}
+            if isinstance(val, tuple):
+                return tuple(self._move_to_dev(v, target_dev) for v in val)
+            if isinstance(val, list):
+                return [self._move_to_dev(v, target_dev) for v in val]
+            return val
+
+        def concatenated_forward(self, model: Any, batch: Any, **cf_kwargs: Any) -> Any:
+            out = super().concatenated_forward(model, batch, **cf_kwargs)
+            return self._move_to_dev(out, self.args.device)
+
+        def dpo_loss(self, chosen_logps: Any, rejected_logps: Any, ref_chosen_logps: Any, ref_rejected_logps: Any, **d_kwargs: Any) -> Any:
+            dev = self.args.device
+            return super().dpo_loss(
+                self._move_to_dev(chosen_logps, dev),
+                self._move_to_dev(rejected_logps, dev),
+                self._move_to_dev(ref_chosen_logps, dev),
+                self._move_to_dev(ref_rejected_logps, dev),
+                **self._move_to_dev(d_kwargs, dev),
+            )
+
         def compute_loss(self, model: Any, inputs: Any, return_outputs: bool = False, **kwargs: Any) -> Any:
             import torch  # type: ignore
             from transformers import Trainer  # type: ignore
 
+            target_dev = self.args.device
+            if isinstance(inputs, dict):
+                moved = False
+                for key in ("ref_chosen_logps", "ref_rejected_logps"):
+                    val = inputs.get(key)
+                    if hasattr(val, "device") and hasattr(val, "to") and val.device != target_dev:
+                        if not moved:
+                            inputs = dict(inputs)
+                            moved = True
+                        inputs[key] = val.to(target_dev)
+
             num_items = kwargs.get("num_items_in_batch")
-            if hasattr(num_items, "device") and num_items.device != self.args.device:
+            if hasattr(num_items, "device") and num_items.device != target_dev:
                 kwargs = dict(kwargs)
-                kwargs["num_items_in_batch"] = num_items.to(self.args.device)
+                kwargs["num_items_in_batch"] = num_items.to(target_dev)
 
             def _run_loss() -> Any:
                 if use_base_trainer_loss:
@@ -623,13 +661,13 @@ def _filter_kwargs(cls: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if k in allowed}
 
 
-def _tokenize_with_assistant_mask(messages: list[dict[str, Any]], tokenizer: Any, max_seq_len: int) -> dict[str, Any] | None:
-    """Apply native chat template with tools=TOOL_DEFINITIONS and compute assistant-only labels."""
-    from collections.abc import Mapping
-
+def _clean_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normalize chat messages cleanly for apply_chat_template across Mistral/Qwen tokenizers."""
     clean_msgs: list[dict[str, Any]] = []
     for m in messages:
-        entry: dict[str, Any] = {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
+        if not isinstance(m, dict):
+            continue
+        entry: dict[str, Any] = {"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")}
         if m.get("tool_calls"):
             entry["tool_calls"] = m["tool_calls"]
         if m.get("tool_call_id"):
@@ -637,6 +675,17 @@ def _tokenize_with_assistant_mask(messages: list[dict[str, Any]], tokenizer: Any
         if m.get("name"):
             entry["name"] = m["name"]
         clean_msgs.append(entry)
+    return clean_msgs
+
+
+def _tokenize_with_assistant_mask(messages: list[dict[str, Any]], tokenizer: Any, max_seq_len: int) -> dict[str, Any] | None:
+    """Apply native chat template (injecting tools ONLY for tool-using traces) and compute assistant-only labels."""
+    from collections.abc import Mapping
+
+    clean_msgs = _clean_messages(messages)
+    if not clean_msgs:
+        return None
+    has_tools = any(bool(m.get("tool_calls")) or m.get("role") == "tool" for m in clean_msgs)
 
     def _extract_ids(raw: Any) -> list[int]:
         if isinstance(raw, Mapping) or hasattr(raw, "get"):
@@ -651,19 +700,22 @@ def _tokenize_with_assistant_mask(messages: list[dict[str, Any]], tokenizer: Any
         return [int(x) for x in out]
 
     def _apply(seq: list[dict[str, Any]], add_gen: bool) -> list[int]:
-        try:
-            raw = tokenizer.apply_chat_template(
-                seq,
-                tools=TOOL_DEFINITIONS,
-                tokenize=True,
-                add_generation_prompt=add_gen,
-            )
-        except Exception:
-            raw = tokenizer.apply_chat_template(
-                seq,
-                tokenize=True,
-                add_generation_prompt=add_gen,
-            )
+        if has_tools:
+            try:
+                raw = tokenizer.apply_chat_template(
+                    seq,
+                    tools=TOOL_DEFINITIONS,
+                    tokenize=True,
+                    add_generation_prompt=add_gen,
+                )
+                return _extract_ids(raw)
+            except Exception:
+                pass
+        raw = tokenizer.apply_chat_template(
+            seq,
+            tokenize=True,
+            add_generation_prompt=add_gen,
+        )
         return _extract_ids(raw)
 
     try:
@@ -716,7 +768,15 @@ def run_sft(args: argparse.Namespace, plan: dict[str, Any]) -> None:
     from datasets import Dataset  # type: ignore
     from transformers import DataCollatorForSeq2Seq, Trainer, TrainingArguments  # type: ignore
 
-    model, tokenizer = _load_model_and_tokenizer(args.model, plan)
+    init_adapter_raw = getattr(args, "init_adapter", None)
+    init_adapter_path: Path | None = None
+    if init_adapter_raw:
+        init_adapter_path = Path(init_adapter_raw)
+        if not init_adapter_path.exists():
+            raise FileNotFoundError(f"--init-adapter directory not found: {init_adapter_path}")
+        print(f"SFT_INIT_FROM_ADAPTER: {init_adapter_path}")
+
+    model, tokenizer = _load_model_and_tokenizer(args.model, plan, adapter_path=init_adapter_path)
     tokenized_rows: list[dict[str, Any]] = []
     skipped = 0
     with Path(args.dataset).open("r", encoding="utf-8") as fh:
@@ -745,7 +805,9 @@ def run_sft(args: argparse.Namespace, plan: dict[str, Any]) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     resume_ckpt = _find_latest_checkpoint(out_dir) if args.auto_resume else None
 
-    save_every = 50 if args.max_steps <= 0 else max(20, min(60, args.max_steps // 2))
+    save_every = 40 if args.max_steps <= 0 else max(20, min(40, args.max_steps // 2))
+    eval_every = args.max_steps if args.max_steps > 0 else save_every
+    warmup_steps = max(2, int(args.max_steps * 0.06)) if args.max_steps > 0 else 5
     ta_params = set(inspect.signature(TrainingArguments.__init__).parameters.keys())
     eval_kw = "eval_strategy" if "eval_strategy" in ta_params else "evaluation_strategy"
     use_hub = bool(getattr(args, "push_hub_checkpoints", False) and os.getenv("HF_TOKEN") and getattr(args, "hf_repo", None))
@@ -762,8 +824,9 @@ def run_sft(args: argparse.Namespace, plan: dict[str, Any]) -> None:
         "logging_steps": 5,
         "save_steps": save_every,
         eval_kw: "steps" if eval_ds is not None else "no",
-        "eval_steps": save_every,
+        "eval_steps": eval_every,
         "save_total_limit": 3,
+        "group_by_length": True,
         "fp16": "qwen3.8" not in args.model.lower() and "qwen3.5" not in args.model.lower(),
         "bf16": False,
         "max_grad_norm": 0.5,
@@ -771,7 +834,7 @@ def run_sft(args: argparse.Namespace, plan: dict[str, Any]) -> None:
         "gradient_checkpointing": True,
         "gradient_checkpointing_kwargs": {"use_reentrant": False},
         "lr_scheduler_type": "cosine",
-        "warmup_ratio": 0.06,
+        "warmup_steps": warmup_steps,
         "remove_unused_columns": False,
         "report_to": "none",
     }
@@ -908,28 +971,28 @@ def run_grpo(args: argparse.Namespace, plan: dict[str, Any]) -> None:
     trainer.save_model(str(out_dir / "final_grpo_adapter"))
 
 
-def run_dpo(args: argparse.Namespace, plan: dict[str, Any]) -> None:
-    """Offline execution-verified Preference Optimization (low-VRAM alternative to GRPO on T4 x2)."""
-    from datasets import Dataset  # type: ignore
-    from trl import DPOConfig, DPOTrainer  # type: ignore
-
-    dpo_path = Path(getattr(args, "dpo_dataset", None) or (Path(args.dataset).parent / "varmaan_dpo.jsonl"))
-    if not dpo_path.exists():
-        raise RuntimeError(f"DPO dataset not found at {dpo_path}; generate with --dpo-output first.")
-
-    sft_adapter = Path(args.output_dir) / "sft" / "final_adapter"
-    model, tokenizer = _load_model_and_tokenizer(
-        args.model,
-        plan,
-        adapter_path=sft_adapter if sft_adapter.exists() else None,
-    )
-
-    def _fmt(msgs: Any, add_gen: bool) -> str:
+def _format_dpo_rows(dpo_path: Path, tokenizer: Any) -> list[dict[str, str]]:
+    """Load and format validated (prompt, chosen, rejected) pairs matching direct vs tool-calling templates."""
+    def _fmt(msgs: Any, use_tools: bool) -> str:
         if isinstance(msgs, str):
             return msgs
-        seq = _clean_messages(msgs) if not add_gen else _clean_messages(msgs)
+        seq = _clean_messages(msgs)
+        if not seq:
+            return ""
+        if use_tools:
+            try:
+                return str(
+                    tokenizer.apply_chat_template(
+                        seq,
+                        tools=TOOL_DEFINITIONS,
+                        tokenize=False,
+                        add_generation_prompt=True,
+                    )
+                )
+            except Exception:
+                pass
         try:
-            return str(tokenizer.apply_chat_template(seq, tokenize=False, add_generation_prompt=add_gen))
+            return str(tokenizer.apply_chat_template(seq, tokenize=False, add_generation_prompt=True))
         except Exception:
             return "\n".join(f"{m['role']}: {m['content']}" for m in seq)
 
@@ -939,60 +1002,338 @@ def run_dpo(args: argparse.Namespace, plan: dict[str, Any]) -> None:
             if not line.strip():
                 continue
             obj = json.loads(line)
-            prompt_txt = _fmt(obj.get("prompt") or [], add_gen=True)
+            if not isinstance(obj, dict):
+                continue
+            use_tools = bool(obj.get("use_tools", False))
+            prompt_txt = _fmt(obj.get("prompt") or [], use_tools=use_tools)
             chosen_msgs = obj.get("chosen") or []
             rejected_msgs = obj.get("rejected") or []
             chosen_txt = str(chosen_msgs[0].get("content", "") if isinstance(chosen_msgs, list) and chosen_msgs else chosen_msgs).strip()
             rejected_txt = str(rejected_msgs[0].get("content", "") if isinstance(rejected_msgs, list) and rejected_msgs else rejected_msgs).strip()
-            if prompt_txt and chosen_txt and rejected_txt and chosen_txt != rejected_txt:
+            if prompt_txt and chosen_txt and rejected_txt and chosen_txt != rejected_txt and chosen_txt[:1800] != rejected_txt[:1800]:
                 dpo_rows.append({"prompt": prompt_txt, "chosen": chosen_txt, "rejected": rejected_txt})
+    return dpo_rows
 
+
+def validate_dpo_dataset(dpo_path: str | Path) -> dict[str, Any]:
+    """Validate offline DPO preference JSONL file before starting training."""
+    path = Path(dpo_path)
+    if not path.exists():
+        return {"ok": False, "error": f"DPO dataset not found: {path}", "total": 0, "valid": 0, "invalid": 0}
+    total = 0
+    valid = 0
+    tool_pairs = 0
+    direct_pairs = 0
+    invalid_lines: list[int] = []
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        for line_no, raw in enumerate(fh, 1):
+            if not raw.strip():
+                continue
+            total += 1
+            try:
+                obj = json.loads(raw)
+            except json.JSONDecodeError:
+                invalid_lines.append(line_no)
+                continue
+            if not isinstance(obj, dict):
+                invalid_lines.append(line_no)
+                continue
+            prompt = obj.get("prompt")
+            chosen = obj.get("chosen")
+            rejected = obj.get("rejected")
+            c_txt = str(chosen[0].get("content", "") if isinstance(chosen, list) and chosen else chosen or "").strip()
+            r_txt = str(rejected[0].get("content", "") if isinstance(rejected, list) and rejected else rejected or "").strip()
+            if not prompt or not c_txt or not r_txt or c_txt == r_txt or c_txt[:1800] == r_txt[:1800]:
+                invalid_lines.append(line_no)
+                continue
+            valid += 1
+            if obj.get("use_tools"):
+                tool_pairs += 1
+            else:
+                direct_pairs += 1
+    return {
+        "ok": total > 0 and not invalid_lines,
+        "total": total,
+        "valid": valid,
+        "invalid": len(invalid_lines),
+        "tool_pairs": tool_pairs,
+        "direct_pairs": direct_pairs,
+        "invalid_sample_lines": invalid_lines[:10],
+    }
+
+
+def _tokenize_dpo_pair(
+    prompt: str,
+    chosen: str,
+    rejected: str,
+    tokenizer: Any,
+    max_prompt_len: int = 768,
+    max_comp_len: int = 640,
+) -> dict[str, list[int]] | None:
+    """Tokenize (prompt, chosen, rejected) with keep_end prompt truncation and completion boundary lengths."""
+    p_ids = list(tokenizer.encode(prompt, add_special_tokens=False))
+    if len(p_ids) > max_prompt_len:
+        p_ids = p_ids[-max_prompt_len:]
+    c_ids = list(tokenizer.encode(chosen, add_special_tokens=False))[:max_comp_len]
+    r_ids = list(tokenizer.encode(rejected, add_special_tokens=False))[:max_comp_len]
+    if not p_ids or not c_ids or not r_ids:
+        return None
+    eos = getattr(tokenizer, "eos_token_id", None)
+    if eos is not None and c_ids[-1] != int(eos):
+        c_ids.append(int(eos))
+    if eos is not None and r_ids[-1] != int(eos):
+        r_ids.append(int(eos))
+    return {
+        "chosen_ids": p_ids + c_ids,
+        "rejected_ids": p_ids + r_ids,
+        "prompt_len": len(p_ids),
+    }
+
+
+def _completion_sum_logp(model: Any, seq_ids: list[int], prompt_len: int, input_device: Any, target_device: Any) -> Any:
+    """Compute summed log-probability over completion tokens only, returning a scalar tensor on target_device."""
+    import torch  # type: ignore
+    import torch.nn.functional as F  # type: ignore
+
+    ids = torch.tensor([seq_ids], dtype=torch.long, device=input_device)
+    attn = torch.ones_like(ids, device=input_device)
+    out = model(input_ids=ids, attention_mask=attn, use_cache=False)
+    logits = out.logits
+    start = max(0, prompt_len - 1)
+    # Shift logits left by 1 to predict seq_ids[prompt_len:]
+    comp_logits = logits[:, start:-1, :].float()
+    comp_targets = ids[:, prompt_len:].to(comp_logits.device)
+    log_probs = F.log_softmax(comp_logits, dim=-1)
+    tok_logp = log_probs.gather(-1, comp_targets.unsqueeze(-1)).squeeze(-1)
+    return tok_logp.sum().to(target_device)
+
+
+def _run_pure_dpo_loop(
+    model: Any,
+    tokenized_pairs: list[dict[str, Any]],
+    out_dir: Path,
+    beta: float = 0.1,
+    lr: float = 5e-6,
+    grad_accum: int = 4,
+    max_steps: int = 30,
+    max_grad_norm: float = 0.5,
+    use_fp16: bool = True,
+) -> dict[str, Any]:
+    """Device-safe pure-PyTorch DPO loop with cached reference log-probs and upfront step-0 check."""
+    import math
+    import torch  # type: ignore
+    import torch.nn.functional as F  # type: ignore
+    from contextlib import nullcontext
+
+    in_emb = model.get_input_embeddings() if hasattr(model, "get_input_embeddings") else None
+    in_param = next(in_emb.parameters(), None) if in_emb is not None else None
+    input_dev = in_param.device if in_param is not None else torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    loss_dev = torch.device("cuda:0") if torch.cuda.is_available() else input_dev
+
+    total_needed = min(len(tokenized_pairs), max(1, max_steps) * max(1, grad_accum))
+    active_pairs = tokenized_pairs[:total_needed]
+    actual_steps = max(1, total_needed // max(1, grad_accum))
+
+    def _ref_ctx() -> Any:
+        return model.disable_adapter() if hasattr(model, "disable_adapter") else nullcontext()
+
+    def _amp_ctx() -> Any:
+        if use_fp16 and torch.cuda.is_available():
+            return torch.amp.autocast("cuda", dtype=torch.float16)
+        return nullcontext()
+
+    # Upfront 1-pair device & backward sanity check (fails in seconds instead of after precompute).
+    p0 = active_pairs[0]
+    model.eval()
+    with _ref_ctx(), torch.inference_mode(), _amp_ctx():
+        rc0 = _completion_sum_logp(model, p0["chosen_ids"], p0["prompt_len"], input_dev, loss_dev).item()
+        rr0 = _completion_sum_logp(model, p0["rejected_ids"], p0["prompt_len"], input_dev, loss_dev).item()
+    print(f"DPO_PROBE_OK input_dev={input_dev} loss_dev={loss_dev} pairs={len(active_pairs)} steps={actual_steps} ref_c0={rc0:.2f} ref_r0={rr0:.2f}")
+
+    cache_file = out_dir / "ref_logps_cache.json"
+    ref_cache: dict[str, list[float]] = {}
+    if cache_file.exists():
+        try:
+            ref_cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            ref_cache = {}
+
+    ref_t0 = time.time()
+    model.eval()
+    with _ref_ctx(), torch.inference_mode(), _amp_ctx():
+        for idx, pair in enumerate(active_pairs):
+            key = str(pair.get("key") or idx)
+            if key in ref_cache:
+                continue
+            rc = float(_completion_sum_logp(model, pair["chosen_ids"], pair["prompt_len"], input_dev, loss_dev).item())
+            rr = float(_completion_sum_logp(model, pair["rejected_ids"], pair["prompt_len"], input_dev, loss_dev).item())
+            ref_cache[key] = [rc, rr]
+            if (idx + 1) % 25 == 0 or (idx + 1) == len(active_pairs):
+                cache_file.write_text(json.dumps(ref_cache), encoding="utf-8")
+                print(f"DPO_REF_PRECOMPUTE {idx + 1}/{len(active_pairs)} elapsed={time.time() - ref_t0:.1f}s")
+
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    if not trainable_params:
+        raise RuntimeError("No trainable LoRA parameters found for DPO.")
+    try:
+        import bitsandbytes as bnb  # type: ignore
+
+        optim: Any = bnb.optim.PagedAdamW8bit(trainable_params, lr=lr, weight_decay=0.01) if torch.cuda.is_available() else torch.optim.AdamW(trainable_params, lr=lr, weight_decay=0.01)
+    except Exception:
+        optim = torch.optim.AdamW(trainable_params, lr=lr, weight_decay=0.01)
+
+    warmup = max(1, int(actual_steps * 0.1))
+
+    def _lr_at(step_idx: int) -> float:
+        if step_idx < warmup:
+            return lr * float(step_idx + 1) / float(warmup)
+        prog = float(step_idx - warmup) / float(max(1, actual_steps - warmup))
+        return max(lr * 0.1, lr * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog))))
+
+    model.train()
+    if hasattr(model, "gradient_checkpointing_enable"):
+        try:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        except TypeError:
+            model.gradient_checkpointing_enable()
+
+    history: list[dict[str, float]] = []
+    save_every = max(5, min(15, actual_steps // 2))
+    train_t0 = time.time()
+    for step in range(actual_steps):
+        cur_lr = _lr_at(step)
+        for pg in optim.param_groups:
+            pg["lr"] = cur_lr
+        optim.zero_grad(set_to_none=True)
+        step_loss = 0.0
+        step_acc = 0.0
+        step_margin = 0.0
+        batch = active_pairs[step * grad_accum : (step + 1) * grad_accum]
+        for pair in batch:
+            key = str(pair.get("key") or "")
+            rc_val, rr_val = ref_cache[key]
+            rc_t = torch.tensor(rc_val, dtype=torch.float32, device=loss_dev)
+            rr_t = torch.tensor(rr_val, dtype=torch.float32, device=loss_dev)
+            with _amp_ctx():
+                lc = _completion_sum_logp(model, pair["chosen_ids"], pair["prompt_len"], input_dev, loss_dev)
+                lr_p = _completion_sum_logp(model, pair["rejected_ids"], pair["prompt_len"], input_dev, loss_dev)
+                chosen_rew = beta * (lc - rc_t)
+                rej_rew = beta * (lr_p - rr_t)
+                margin = chosen_rew - rej_rew
+                loss = -F.logsigmoid(margin) / float(len(batch))
+            loss.backward()
+            step_loss += float(loss.detach().item())
+            step_margin += float(margin.detach().item()) / float(len(batch))
+            step_acc += (1.0 if float(margin.detach().item()) > 0.0 else 0.0) / float(len(batch))
+
+        grad_norm = float(torch.nn.utils.clip_grad_norm_(trainable_params, max_grad_norm))
+        optim.step()
+        history.append({"step": step + 1, "loss": round(step_loss, 4), "reward_acc": round(step_acc, 3), "margin": round(step_margin, 4), "grad_norm": round(grad_norm, 4), "lr": cur_lr})
+        if step == 0 or (step + 1) % 5 == 0 or (step + 1) == actual_steps:
+            print(f"DPO_STEP {step + 1}/{actual_steps} loss={step_loss:.4f} acc={step_acc:.2f} margin={step_margin:.4f} grad_norm={grad_norm:.3f} lr={cur_lr:.2e} elapsed={time.time() - train_t0:.1f}s")
+        if (step + 1) % save_every == 0 and (step + 1) < actual_steps:
+            ckpt = out_dir / f"checkpoint-{step + 1}"
+            model.save_pretrained(str(ckpt))
+
+    return {"steps": actual_steps, "pairs_used": len(active_pairs), "final": history[-1] if history else {}, "history": history}
+
+
+def run_dpo(args: argparse.Namespace, plan: dict[str, Any]) -> None:
+    """Offline execution-verified Preference Optimization (device-safe pure-PyTorch DPO for sharded T4 x2)."""
+    dpo_path = Path(getattr(args, "dpo_dataset", None) or (Path(args.dataset).parent / "varmaan_dpo.jsonl"))
+    dpo_val = validate_dpo_dataset(dpo_path)
+    if not dpo_val.get("ok"):
+        raise RuntimeError(f"DPO dataset validation failed for {dpo_path}: {dpo_val}")
+
+    sft_adapter = Path(args.output_dir) / "sft" / "final_adapter"
+    model, tokenizer = _load_model_and_tokenizer(
+        args.model,
+        plan,
+        adapter_path=sft_adapter if sft_adapter.exists() else None,
+    )
+
+    dpo_rows = _format_dpo_rows(dpo_path, tokenizer)
     if not dpo_rows:
         raise RuntimeError(f"No valid (chosen, rejected) pairs found in {dpo_path}")
 
-    ds = Dataset.from_list(dpo_rows)
+    rng = random.Random(42)
+    rng.shuffle(dpo_rows)
+    max_len = min(int(plan["max_seq_length"]), 1408)
+    max_prompt_len = 768
+    max_comp_len = max(128, max_len - max_prompt_len)
+
+    tokenized_pairs: list[dict[str, Any]] = []
+    for idx, row in enumerate(dpo_rows):
+        tok_pair = _tokenize_dpo_pair(
+            row["prompt"],
+            row["chosen"],
+            row["rejected"],
+            tokenizer,
+            max_prompt_len=max_prompt_len,
+            max_comp_len=max_comp_len,
+        )
+        if tok_pair is not None:
+            tok_pair["key"] = hashlib.sha256((row["prompt"] + "\0" + row["chosen"] + "\0" + row["rejected"]).encode("utf-8")).hexdigest()[:16]
+            tokenized_pairs.append(tok_pair)
+    if not tokenized_pairs:
+        raise RuntimeError(f"No DPO pairs tokenized cleanly from {dpo_path}")
+
     out_dir = Path(args.output_dir) / "dpo"
     out_dir.mkdir(parents=True, exist_ok=True)
-    dpo_steps = args.max_steps if args.max_steps > 0 else min(60, max(10, len(dpo_rows) // max(1, args.grad_accum)))
-    dpo_save_every = max(5, min(20, dpo_steps // 2))
-    use_hub = bool(getattr(args, "push_hub_checkpoints", False) and os.getenv("HF_TOKEN") and getattr(args, "hf_repo", None))
-    raw_cfg = {
-        "output_dir": str(out_dir),
-        "learning_rate": min(float(args.lr), 5e-6),
-        "beta": 0.1,
-        "per_device_train_batch_size": 1,
-        "gradient_accumulation_steps": args.grad_accum,
-        "max_length": min(int(plan["max_seq_length"]), 1536),
-        "max_prompt_length": 768,
-        "max_grad_norm": 0.5,
-        "optim": "paged_adamw_8bit",
-        "gradient_checkpointing": True,
-        "gradient_checkpointing_kwargs": {"use_reentrant": False},
-        "max_steps": dpo_steps,
-        "save_steps": dpo_save_every,
-        "save_total_limit": 2,
-        "fp16": "qwen3.8" not in args.model.lower() and "qwen3.5" not in args.model.lower(),
-        "bf16": False,
-        "logging_steps": 5,
-        "remove_unused_columns": False,
-        "report_to": "none",
-    }
-    if use_hub:
-        raw_cfg["push_to_hub"] = True
-        raw_cfg["hub_model_id"] = f"{args.hf_repo}-dpo"
-        raw_cfg["hub_strategy"] = "checkpoint"
-
-    cfg = DPOConfig(**_filter_kwargs(DPOConfig, raw_cfg))
-    trainer_kw = _filter_kwargs(
-        DPOTrainer,
-        {"model": model, "ref_model": None, "processing_class": tokenizer, "tokenizer": tokenizer, "train_dataset": ds, "args": cfg},
+    dpo_steps = args.max_steps if args.max_steps > 0 else min(40, max(10, len(tokenized_pairs) // max(1, args.grad_accum)))
+    use_fp16 = "qwen3.8" not in args.model.lower() and "qwen3.5" not in args.model.lower()
+    summary = _run_pure_dpo_loop(
+        model=model,
+        tokenized_pairs=tokenized_pairs,
+        out_dir=out_dir,
+        beta=0.1,
+        lr=min(float(args.lr), 5e-6),
+        grad_accum=max(1, int(args.grad_accum)),
+        max_steps=dpo_steps,
+        max_grad_norm=0.5,
+        use_fp16=use_fp16,
     )
-    SafeDPOTrainer = _wrap_device_safe_trainer(DPOTrainer, use_base_trainer_loss=True)
-    trainer = SafeDPOTrainer(**trainer_kw)
-    resume_ckpt = _find_latest_checkpoint(out_dir) if args.auto_resume else None
-    trainer.train(resume_from_checkpoint=resume_ckpt)
-    trainer.save_model(str(out_dir / "final_dpo_adapter"))
-    tokenizer.save_pretrained(str(out_dir / "final_dpo_adapter"))
+    (out_dir / "dpo_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    final_dir = out_dir / "final_dpo_adapter"
+    model.save_pretrained(str(final_dir))
+    tokenizer.save_pretrained(str(final_dir))
+    print(f"DPO_DONE steps={summary['steps']} pairs_used={summary['pairs_used']} final={summary['final']}")
+
+
+def run_dpo_smoke_test(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
+    """Verify DPO dataset validity, message formatting, and TRL DPOTrainer compatibility before long SFT."""
+    dpo_path = Path(getattr(args, "dpo_dataset", None) or (Path(args.dataset).parent / "varmaan_dpo.jsonl"))
+    dpo_val = validate_dpo_dataset(dpo_path) if dpo_path.exists() else {"ok": False, "missing": True}
+    trl_status = "trl_not_installed"
+    try:
+        from trl import DPOConfig, DPOTrainer  # type: ignore
+
+        _ = _filter_kwargs(DPOConfig, {"max_length": 1408, "max_prompt_length": 768, "precompute_ref_log_probs": True, "beta": 0.1})
+        _ = _wrap_device_safe_trainer(DPOTrainer, use_base_trainer_loss=False)
+        trl_status = "dpo_trainer_ready"
+    except ImportError:
+        pass
+    # Exercise _clean_messages and _format_dpo_rows with a stub tokenizer
+    class _StubTok:
+        def apply_chat_template(self, seq, tools=None, tokenize=False, add_generation_prompt=True):
+            prefix = "[TOOLS]" if tools else ""
+            return prefix + "|".join(f"{m['role']}:{m['content']}" for m in seq)
+
+    fmt_ok = False
+    if dpo_path.exists() and dpo_val.get("ok"):
+        rows = _format_dpo_rows(dpo_path, _StubTok())
+        fmt_ok = len(rows) == dpo_val["valid"]
+    result = {
+        "smoke_test_dpo": True,
+        "trl_status": trl_status,
+        "dpo_validation": dpo_val,
+        "format_check_ok": fmt_ok,
+        "plan": plan,
+    }
+    if dpo_path.exists() and (not dpo_val.get("ok") or not fmt_ok):
+        raise RuntimeError(f"DPO smoke test failed: {result}")
+    print("DPO_SMOKE_TEST_OK", json.dumps(result))
+    return result
 
 
 def run_grpo_smoke_test(args: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
@@ -1073,6 +1414,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", default=str(ROOT_DIR / "data" / "varmaan_train.jsonl"))
     parser.add_argument("--dpo-dataset", default=str(ROOT_DIR / "data" / "varmaan_dpo.jsonl"))
     parser.add_argument("--output-dir", default=str(ROOT_DIR / "checkpoints"))
+    parser.add_argument("--init-adapter", default=None, help="Optional existing LoRA adapter directory to continue SFT from (e.g. v19 DPO)")
     parser.add_argument("--seq-len", type=int, default=2560)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--max-steps", type=int, default=-1)
@@ -1087,6 +1429,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hf-repo", default=None)
     parser.add_argument("--hf-token", default=None)
     parser.add_argument("--smoke-test-grpo", action="store_true", help="Run fast GRPO arity & reward verifier check and exit 0")
+    parser.add_argument("--smoke-test-dpo", action="store_true", help="Run fast DPO dataset validation & TRL compatibility check and exit 0")
     parser.add_argument("--dry-run", action="store_true", help="Validate dataset, hardware plan, and export text without GPU")
     args = parser.parse_args(argv)
 
@@ -1105,9 +1448,18 @@ def main(argv: list[str] | None = None) -> int:
         run_grpo_smoke_test(args, plan)
         return 0
 
+    if args.smoke_test_dpo:
+        run_dpo_smoke_test(args, plan)
+        return 0
+
     if args.dry_run:
-        ds_exists = Path(args.dataset).exists()
-        ds_val = validate_dataset(args.dataset) if ds_exists else {"ok": False, "total": 0, "valid": 0}
+        if args.stage == "dpo":
+            dpo_p = Path(getattr(args, "dpo_dataset", None) or (Path(args.dataset).parent / "varmaan_dpo.jsonl"))
+            ds_exists = dpo_p.exists()
+            ds_val = validate_dpo_dataset(dpo_p) if ds_exists else {"ok": False, "total": 0, "valid": 0}
+        else:
+            ds_exists = Path(args.dataset).exists()
+            ds_val = validate_dataset(args.dataset) if ds_exists else {"ok": False, "total": 0, "valid": 0}
         summary = {"dry_run": True, "stage": args.stage, "dataset_exists": ds_exists, "dataset_records": ds_val.get("total", 0), "dataset_validation": ds_val, "plan": plan}
         print(json.dumps(summary, indent=2))
         return 0

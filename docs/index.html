@@ -162,7 +162,7 @@
         <a href="#quickstart">Quickstart</a>
         <a href="#architecture">Components</a>
         <a href="#benchmarks">Evaluations</a>
-        <span class="tag-pill">Apache-2.0 · v0.2.0</span>
+        <span class="tag-pill">Apache-2.0 · v0.3.0</span>
       </div>
     </nav>
 
@@ -175,8 +175,8 @@
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quickstart">Install &amp; Run</a>
-          <a class="btn btn-ghost" id="modelCardLink" href="https://github.com/Zeros-CodeXD/varmaan/blob/main/MODEL_CARD.md" target="_blank" rel="noopener noreferrer">Model Card</a>
-          <a class="btn btn-ghost" id="weightsLink" href="https://github.com/Zeros-CodeXD/varmaan/blob/main/weights/README.md" target="_blank" rel="noopener noreferrer">Get Weights</a>
+          <a class="btn btn-ghost" id="modelCardLink" href="https://github.com/Zeros-CodeXD/Varmaan/blob/main/MODEL_CARD.md" target="_blank" rel="noopener noreferrer">Model Card</a>
+          <a class="btn btn-ghost" id="weightsLink" href="https://github.com/Zeros-CodeXD/Varmaan/blob/main/weights/README.md" target="_blank" rel="noopener noreferrer">Get Weights</a>
         </div>
       </div>
 
@@ -204,7 +204,7 @@
         <div class="fcard wide fa">
           <div>
             <span class="card-label">Test coverage</span>
-            <strong><span class="pulse-ok"></span>20 unit and security tests passing</strong>
+            <strong><span class="pulse-ok"></span>30 unit and security tests passing</strong>
           </div>
           <span class="tag-pill">Python 3.11+ stdlib</span>
         </div>
@@ -241,8 +241,8 @@
       </div>
       <div class="mini-card">
         <span class="tag-pill">training</span>
-        <h3>SFT + GRPO</h3>
-        <p>Assistant-masked SFT followed by execution-checked GRPO on dual T4 GPUs.</p>
+        <h3>SFT + Pure-PyTorch DPO</h3>
+        <p>Assistant-masked QLoRA SFT followed by cached device-safe offline DPO on dual T4 GPUs.</p>
       </div>
       <div class="mini-card">
         <span class="tag-pill">openai_compat</span>
@@ -260,7 +260,7 @@
         <tr>
           <th>Benchmark</th>
           <th>Base Devstral-24B</th>
-          <th>Varmaan-24B (v18)</th>
+          <th>Varmaan-24B (v19 SFT+DPO)</th>
           <th>Scope</th>
         </tr>
       </thead>
@@ -268,26 +268,26 @@
         <tr>
           <td>HumanEval (40 tasks)</td>
           <td class="num-col">40/40 (100.0%)</td>
-          <td class="num-col">37/40 (92.5%)</td>
-          <td>Single-pass Python execution (v18 SFT; v19 replay staged)</td>
+          <td class="num-col">39/40 (97.5%)</td>
+          <td>Single-pass Python execution (0W / 1L: missed <code>HumanEval/32</code>)</td>
         </tr>
         <tr>
-          <td>Frontend Canvas UI (5 checks)</td>
-          <td class="num-col">5/5 (100.0%)</td>
-          <td class="num-col">5/5 (100.0%)</td>
-          <td>DOM structure and syntax check</td>
+          <td>MBPP+ (50 tasks, EvalPlus)</td>
+          <td class="num-col">42/50 (84.0%)</td>
+          <td class="num-col">41/50 (82.0%)</td>
+          <td>Fixed EvalPlus grader (0W / 1L: missed <code>71</code>)</td>
         </tr>
         <tr>
-          <td>11-Task Category Suite</td>
+          <td>Clean Agent Suite (11 tasks)</td>
+          <td class="num-col">10/11 (90.9%)</td>
           <td class="num-col">9/11 (81.8%)</td>
-          <td class="num-col">5/11 (45.5%)</td>
-          <td>Bug repair, DSA, security, multi-file (v18 SFT; v19 DPO targets Python gaps)</td>
+          <td>~20% fewer steps (avg <code>5.89</code> vs <code>7.40</code>); won <code>py_multifile_expr_eval</code></td>
         </tr>
         <tr>
-          <td>SWE-bench Lite Subset (10 tasks)</td>
-          <td class="num-col">0/10 (0.0%)</td>
-          <td class="num-col">0/2 (Stopped @ 5h)</td>
-          <td>Tool loop stable (`steps=16`, zero `raw_no_tool_call`)</td>
+          <td>Combined (101 tasks)</td>
+          <td class="num-col">92/101 (91.1%)</td>
+          <td class="num-col">89/101 (88.1%)</td>
+          <td>Uncontaminated eval with train-set leakage guard (<code>review=0</code>)</td>
         </tr>
       </tbody>
     </table>
@@ -300,8 +300,8 @@
 
   <script>
     const SNIPPETS = {
-      install: `git clone https://github.com/Zeros-CodeXD/varmaan.git\ncd varmaan && pip install -e .\n\n# Run the agent CLI on any repository\nvarmaan --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q"`,
-      weights: `# Pull trained weights directly from Kaggle training output:\npython scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
+      install: `git clone https://github.com/Zeros-CodeXD/Varmaan.git\ncd Varmaan && pip install -e .\n\n# Run the agent CLI on any repository\nvarmaan --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q"`,
+      weights: `# Pull trained v19 SFT+DPO weights directly from Kaggle output:\npython scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
       web: `varmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
       api: `from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent\n\nclient = OpenAICompatClient(base_url="http://127.0.0.1:11434/v1", model="varmaan-24b")\nagent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)\nresult = agent.run("Fix failing cache eviction tests", verify_command="pytest -q")`
     };
@@ -335,13 +335,6 @@
         setTimeout(() => { copyBtn.textContent = "Copy"; }, 1200);
       } catch (_) {}
     };
-    document.addEventListener("contextmenu", (e) => e.preventDefault());
-    document.addEventListener("keydown", (e) => {
-      const k = (e.key || "").toUpperCase();
-      if (e.key === "F12" || ((e.ctrlKey || e.metaKey) && e.shiftKey && (k === "I" || k === "J" || k === "C")) || ((e.ctrlKey || e.metaKey) && k === "U")) {
-        e.preventDefault();
-      }
-    });
     renderTab();
   </script>
 </body>

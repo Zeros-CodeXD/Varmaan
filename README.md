@@ -6,12 +6,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-ea8c3c?style=flat-square" alt="Apache 2.0 License"/></a>
   <img src="https://img.shields.io/badge/Python-3.11%2B-27272a?style=flat-square" alt="Python 3.11+"/>
   <img src="https://img.shields.io/badge/Base-Devstral--Small--2507-18191c?style=flat-square" alt="Base Model Devstral-Small-2507"/>
-  <a href="docs/index.html"><img src="https://img.shields.io/badge/Site-Project_Page-ea8c3c?style=flat-square" alt="Project Page"/></a>
+  <img src="https://img.shields.io/badge/Release-v0.3.0_(v19_SFT%2BDPO)-ea8c3c?style=flat-square" alt="Release v0.3.0"/>
+  <a href="https://zeros-codexd.github.io/Varmaan/"><img src="https://img.shields.io/badge/Site-Project_Page-18191c?style=flat-square" alt="Project Page"/></a>
 </p>
 
 **Varmaan** is an open-weight, Apache-2.0 software engineering agent runtime, post-training pipeline, and OpenAI-compatible CLI + Python API built around [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507).
 
-It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output), verified multi-turn dataset construction, dual-T4 QLoRA SFT + execution-verified DPO/GRPO training, and a zero-dependency CLI &amp; API client compatible with Ollama, vLLM, and llama.cpp.
+It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output), uncontaminated multi-turn dataset construction, dual-T4 QLoRA SFT + device-safe pure-PyTorch offline DPO training, optional Playwright UI auditing, and a zero-dependency CLI &amp; API client compatible with Ollama, vLLM, and llama.cpp.
 
 <div align="center">
   <img src="assets/floating-cards.svg" alt="Varmaan Core Subsystems" width="100%"/>
@@ -24,8 +25,8 @@ It pairs an observation-capped tool loop (`150` lines / `4,000` chars per output
 Core runtime tools, CLI, API client, and benchmarks require **Python 3.11+ standard library only** (zero mandatory `pip` dependencies).
 
 ```bash
-git clone https://github.com/Zeros-CodeXD/varmaan.git
-cd varmaan
+git clone https://github.com/Zeros-CodeXD/Varmaan.git
+cd Varmaan
 pip install -e .
 ```
 
@@ -53,19 +54,25 @@ print(result.success, result.final_message)
 
 ---
 
-## Downloading Released Weights
+## Downloading Released Weights (`v19 SFT+DPO`)
 
-Large weight binaries (`*.safetensors`, `*.gguf`) are excluded from git by `.gitignore` and hosted on Kaggle (`zerosg5/varmaan-qwen3-30b-coder-train`). Fetch the exported v18 LoRA adapter and `Modelfile` directly into [`weights/`](weights/README.md):
+Large weight binaries (`*.safetensors`, `*.gguf`) are excluded from git by `.gitignore` and hosted on Kaggle (`zerosg5/varmaan-devstral-dpo-only`). Fetch the exported `v19 SFT+DPO` LoRA adapter and `Modelfile` directly into [`weights/`](weights/README.md):
 
 ```bash
-pip install -e ".[download]"
-python scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b
+pip install kaggle
+python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
 ```
 
 Or download the Kaggle output bundle without auto-creating the Ollama tag:
 ```bash
-python scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train
+python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only
 cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run varmaan-24b
+```
+
+To publish the adapter bundle (plus `MODEL_CARD.md` as Hugging Face `README.md`) to your own Hugging Face repo:
+```bash
+pip install -e ".[download]"
+python scripts/publish_hf.py --repo <your-hf-username>/varmaan-24b-v1-lora --kaggle zerosg5/varmaan-devstral-dpo-only
 ```
 
 ---
@@ -79,33 +86,39 @@ cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run v
 | `patch_file`, `write_file` | Always enabled | Unique snippet check; `.git/` & traversal blocked |
 | `run_command` | Always enabled | Secret-stripped subprocess env (`dataset/sandbox.py`) |
 | `web_search`, `web_fetch` | Opt-in (`--web`) | Blocks private/loopback/octal/integer IPs & 3xx SSRF redirects |
+| `inspect_ui` | Opt-in (UI tasks only) | Playwright Chromium audit (`1440×900` + `390×844`) with honest static fallback, truncation hard-fail & dead image host checks |
 
-### Post-Training Pipeline (`v18` Completed SFT Run)
-1. **Verified Dataset (`dataset/build_varmaan_dataset.py`):**
-   - Built `1,002` verified multi-turn traces (`717` from `SWE-bench/SWE-smith-trajectories`, `149` from `bigcode/bigcodebench`, `134` from `deepmind/code_contests`, `2` persona traces) formatted in Mistral Tekken tool calls.
-2. **Stage 1: QLoRA SFT (`training/train_varmaan.py`):**
-   - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` across dual Tesla T4 GPUs (`fp16`), rank `r=32`, `use_rslora=True`, `neftune_noise_alpha=5.0`, assistant-only loss (`-100` prompt/tool masking, `supervised_pct=37.8%`), `120` steps (`train_loss: 0.3362`, `eval_loss: 0.2824`), exporting `sft/final_adapter` and `export/Modelfile`.
-3. **Stage 2: Sandboxed GRPO (`RLVR`):**
-   - Multi-part verifier scoring Tekken tool formatting, `ast.parse` / `node --check`, and subprocess test execution (reached step `5/20` before T4 16GB OOM; exported Stage 1 SFT weights serve as the v18 release).
+### Post-Training Pipeline (`v19 SFT+DPO` Release)
+1. **Uncontaminated Verified Dataset (`dataset/build_varmaan_dataset.py`):**
+   - Built `682` validated multi-turn traces (`301` `SWE-bench/SWE-smith-trajectories`, `230` `deepmind/code_contests`, `149` `bigcode/bigcodebench`, `2` persona) in Mistral Tekken tool format, with all benchmark-leaking entries removed.
+   - Generated `379` sandbox-verified DPO preference pairs (`330` tool-calling, `49` direct-code; diff window `p50=64c`, `p90=214c`, `max=1,197c`).
+2. **Stage 1: Gentle QLoRA SFT (`training/train_varmaan.py`):**
+   - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` across dual Tesla T4 GPUs (`fp16`), `r=32`, `lora_alpha=32`, `lr=1e-5`, assistant-only loss (`-100` prompt/tool masking, `supervised_pct=26.1%`), **`eval_loss: 0.3749`**, `train_loss: 0.4749` (`5h 50m`).
+3. **Stage 2: Pure-PyTorch Offline DPO (`zerosg5/varmaan-devstral-dpo-only`):**
+   - Device-safe cached pure-PyTorch DPO loop (replaces TRL's `DPOTrainer` multi-GPU mismatch) trained on `120` pairs (`30` steps × `grad_accum=4`).
+   - Converged from Step 1 (`loss=0.3844 acc=0.75 margin=1.1047`) to Step 30 (**`loss=0.0849 acc=1.00 margin=5.9707 grad_norm=1.668`**) in `55m 45s`, exporting `dpo/final_dpo_adapter` and `export/Modelfile`.
 
 ---
 
-## Benchmarks (Observed Kaggle `T4 x2` Runs)
+## Benchmarks (Observed Uncontaminated Kaggle `T4 x2` Runs)
 
-| Benchmark Suite | Base `Devstral-24B` (Observed) | `Varmaan-24B` (`v18` SFT) | Notes |
+Evaluated with `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark` (v8, fixed EvalPlus MBPP+ grader, train-set leakage guard enabled, `review_passes=0`):
+
+| Benchmark Suite | Base `Devstral-24B` | `Varmaan-24B` (`v19 SFT+DPO`) | Notes |
 |---|---:|---:|---|
-| HumanEval (40 tasks, `review=0`) | `40/40 (100.0%)` (`794.9s`) | `37/40 (92.5%)` (`986.7s`) | Single-pass Python execution (`#8, #26, #32` regression addressed in `v19`) |
-| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` (`4493` chars) | `5/5 (100.0%)` (`4162` chars) | Valid HTML5 Canvas + `node --check` |
-| 11-Task Category Suite | `9/11 (81.8%)` (`3720.6s`) | `5/11 (45.5%)` (`4858.7s`) | Varmaan faster on JS async/DSA (`5` vs `12` steps); `v19` DPO targets Python loop/security regressions |
-| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` (`7660.9s`) | `0/2` (Stopped @ 5h limit) | Zero `raw_no_tool_call` on Varmaan (`steps=16, tools=16`); full 10-task pass requires faster/longer quota |
+| **HumanEval (40 tasks)** | `40/40 (100.0%)` | **`39/40 (97.5%)`** | `0W / 1L` (missed `HumanEval/32`) |
+| **MBPP+ (50 tasks, EvalPlus)** | `42/50 (84.0%)` | **`41/50 (82.0%)`** | `0W / 1L` (missed `71`) |
+| **Clean Agent Suite (11 tasks)** | `10/11 (90.9%)` | **`9/11 (81.8%)`** | **`avg_steps=5.89` vs `7.40` (~20% fewer steps)**; won `py_multifile_expr_eval`, lost `py_csv_quoted_parser` & `js_safe_html_render` |
+| **Combined (101 tasks)** | `92/101 (91.1%)` | **`89/101 (88.1%)`** | Consistent ~20% step reduction on multi-file tasks |
 
-*(Observed `v18` evaluation logs from `zerosg5/varmaan-devstral-base-vs-sft-comparison` and `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark` on Kaggle `T4 x2`. The `v19` gentle LoRA + offline DPO + 30% direct-code replay pipeline is staged in [`training/train_varmaan.py`](training/train_varmaan.py) and [`notebooks/Varmaan_Cloud_Train.ipynb`](notebooks/Varmaan_Cloud_Train.ipynb).)*
+### Experimental Branch Note (`v20 UI`)
+An experimental UI/UX fine-tune (`zerosg5/varmaan-devstral-v20-ui`) improved visual design and accent-color diversity (`5/6 = 83%` unique primary colors vs Base `3/6 = 50%` in blind Playwright Arena eval v2), but finished **`0/6`** complete HTML documents at `max_new_tokens=4096` due to greedy CSS/base64 repetition loops (`do_sample=False`). It is **not** shipped as the main release weights; the model-agnostic UI toolkit (`varmaan_agent/design_system.py`, `varmaan_agent/ui_inspect.py`, `dataset/extract_webdev_data.py`, `training/eval_ui_arena.py`) is included here for reuse on future bases.
 
 ---
 
 ## Tests & Self-Verification
 
-Run the full unit/security test suite and deterministic self-test harness:
+Run the full unit and security test suite (**`30` tests**) plus the deterministic self-test harness:
 ```bash
 python -B -m unittest discover -s tests -v
 python -B benchmarks/run_bench.py --self-test
@@ -115,17 +128,17 @@ python -B benchmarks/run_bench.py --self-test
 
 ## Repository Layout
 ```text
-varmaan/
-├── varmaan_agent/      # Core loop, Tekken parser, sandbox tools, SSRF-safe web tools, OpenAI-compat API client
-├── dataset/            # SWE-smith/BigCodeBench/CodeContests builder + subprocess sandbox
-├── training/           # Multi-GPU SFT, DPO/GRPO RLVR, Modelfile export, side-by-side eval scripts
+Varmaan/
+├── varmaan_agent/      # Core loop, Tekken parser, sandbox tools, SSRF-safe web tools, UI design rules & Playwright inspector
+├── dataset/            # SWE-smith/BigCodeBench/CodeContests builder, WebDev Arena extractor + subprocess sandbox
+├── training/           # Multi-GPU SFT, pure-PyTorch DPO, GRPO RLVR, Modelfile export, coding & blind UI Arena evaluators
 ├── benchmarks/         # Deterministic category benchmark suite
-├── notebooks*/         # Turnkey Kaggle T4 x2 training and evaluation notebooks
-├── scripts/            # Model weights downloader & Ollama Modelfile generator
+├── notebooks*/         # Turnkey Kaggle T4 x2 notebooks (SFT, DPO-only, coding eval, v20 UI train, blind UI Arena eval)
+├── scripts/            # Model weights downloader, Ollama Modelfile renderer & Hugging Face publisher
 ├── weights/            # Excluded weight drop-in folder + Modelfile.template
 ├── docs/               # GitHub Pages showcase site
-├── assets/             # Animated vector banners & subsystem cards
-└── tests/              # Unit and security (SSRF, sandbox, path isolation) tests
+├── assets/             # Vector banners & subsystem cards
+└── tests/              # 30 unit, security (SSRF, sandbox, path isolation), and UI/eval regression tests
 ```
 
 ## License & Security

@@ -87,8 +87,8 @@ class TestWebToolsSecurityAndIntegration(unittest.TestCase):
 
     def test_agent_and_studio_web_search_integration(self) -> None:
         self.assertEqual(len(TOOL_DEFINITIONS), 6)
-        self.assertEqual(len(ALL_TOOL_DEFINITIONS), 8)
-        self.assertEqual([t["function"]["name"] for t in ALL_TOOL_DEFINITIONS[-2:]], ["web_search", "web_fetch"])
+        self.assertEqual(len(ALL_TOOL_DEFINITIONS), 9)
+        self.assertEqual([t["function"]["name"] for t in ALL_TOOL_DEFINITIONS[-3:]], ["web_search", "web_fetch", "inspect_ui"])
 
         fake_search = {
             "query": "python lru ordereddict",

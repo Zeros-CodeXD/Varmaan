@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
-DEFAULT_KAGGLE_KERNEL = "zerosg5/varmaan-qwen3-30b-coder-train"
+DEFAULT_KAGGLE_KERNEL = "zerosg5/varmaan-devstral-dpo-only"
 DEFAULT_OUT = ROOT_DIR / "weights" / "varmaan-24b"
 TEMPLATE_PATH = ROOT_DIR / "weights" / "Modelfile.template"
 

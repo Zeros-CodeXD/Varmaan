@@ -2,17 +2,17 @@
 
 Large model binaries (`*.safetensors`, `*.gguf`, `*.bin`) are intentionally excluded by `.gitignore` so the repository clones quickly.
 
-### 1. Download Trained v18 Weights Directly From Kaggle (Available Now)
+### 1. Download Trained `v19 SFT+DPO` Weights Directly From Kaggle (Available Now)
 Requires Kaggle CLI credentials (`~/.kaggle/kaggle.json`):
 ```bash
 pip install kaggle
-python scripts/download_model.py --kaggle zerosg5/varmaan-qwen3-30b-coder-train --ollama-name varmaan-24b
+python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
 ```
 
-### 2. Or Download From a Hugging Face Mirror
+### 2. Publish to Hugging Face Hub
 ```bash
 pip install -e ".[download]"
-python scripts/download_model.py --repo <hf-org>/<model-repo> --ollama-name varmaan-24b
+python scripts/publish_hf.py --repo <your-hf-username>/varmaan-24b-v1-lora --kaggle zerosg5/varmaan-devstral-dpo-only
 ```
 
 ### 3. Manual GGUF / Modelfile Setup

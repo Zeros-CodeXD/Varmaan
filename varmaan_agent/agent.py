@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .design_system import detect_ui_task, format_ui_system_prompt
 from .repo_map import build_repo_map
-from .tools import ALL_TOOL_DEFINITIONS, TOOL_DEFINITIONS, WorkspaceTools
+from .tools import ALL_TOOL_DEFINITIONS, TOOL_DEFINITIONS, UI_TOOL_DEFINITIONS, WorkspaceTools
 
 SYSTEM_PROMPT = """You are Varmaan, a helpful agentic software engineering model built for multi-language coding, repository navigation, and test-verified code repair.
 <ROLE>
@@ -26,7 +27,7 @@ Your primary role is to solve software engineering tasks by inspecting files, lo
 * Make minimal, surgical changes that preserve existing APIs and handle edge cases cleanly.
 * Always re-run tests after your final edit and summarize exact observed verification results."""
 
-_XML_TOOL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+_XML_TOOL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
 _MISTRAL_TC_ARGS_RE = re.compile(
     r"\[TOOL_CALLS\]\s*([A-Za-z0-9_.-]+)\s*\[ARGS\]\s*(\{.*?\})(?=\s*(?:\[TOOL_CALLS\]|</s>)|$)",
     re.S,
@@ -321,8 +322,10 @@ class VarmaanAgent:
         if verify_command:
             user_prompt += f"\n\nVERIFICATION COMMAND:\n{verify_command}"
 
+        is_ui_task = detect_ui_task(task)
+        sys_prompt = format_ui_system_prompt(SYSTEM_PROMPT, task)
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_prompt},
         ]
 
@@ -331,9 +334,15 @@ class VarmaanAgent:
         verified_ok = False
         edited_untested = False
         reviews_done = 0
+        consecutive_no_tool = 0
         recent_calls: dict[str, int] = {}
 
-        active_tools = ALL_TOOL_DEFINITIONS if self.allow_web else TOOL_DEFINITIONS
+        if self.allow_web:
+            active_tools = ALL_TOOL_DEFINITIONS
+        elif is_ui_task:
+            active_tools = [*TOOL_DEFINITIONS, *UI_TOOL_DEFINITIONS]
+        else:
+            active_tools = TOOL_DEFINITIONS
         for step in range(1, self.max_steps + 1):
             model_view = compact_messages_for_model(messages)
             assistant_msg = self.chat_fn(model_view, active_tools)
@@ -347,13 +356,17 @@ class VarmaanAgent:
                     if check_out.startswith("EXIT=0"):
                         verified_ok = True
                         edited_untested = False
+                        consecutive_no_tool = 0
                     else:
+                        consecutive_no_tool += 1
+                        if consecutive_no_tool >= 3:
+                            break
                         messages.append(
                             {
                                 "role": "user",
                                 "content": (
                                     f"Verification failed (`{verify_command}`). Do NOT repeat the error text; "
-                                    f"apply a targeted code fix using `patch_file` or `write_file`, then re-run `{verify_command}`:\n{check_out}"
+                                    f"call `patch_file` or `write_file` now with a targeted code fix, then re-run `{verify_command}`:\n{check_out}"
                                 ),
                             }
                         )
@@ -395,6 +408,7 @@ class VarmaanAgent:
                     continue
                 break
 
+            consecutive_no_tool = 0
             used_native = bool(assistant_msg.get("tool_calls"))
             for call_id, name, args in calls:
                 total_tool_calls += 1
@@ -403,6 +417,8 @@ class VarmaanAgent:
                 obs = self.tools.dispatch(name, args)
                 if name in {"read_file", "list_files", "search_code"} and recent_calls[sig] >= 3:
                     obs = f"[LOOP_GUARD] You already executed `{name}` with identical arguments. Apply your patch with `patch_file`/`write_file` or run tests now.\n{obs[:400]}"
+                elif name == "patch_file" and obs.startswith("Patch failed:") and recent_calls[sig] >= 2:
+                    obs = f"[LOOP_GUARD] That exact `patch_file` snippet already failed. Call `read_file` on the target lines or use `write_file` with the corrected file.\n{obs}"
                 if name == "run_command" and obs.startswith("EXIT=0"):
                     edited_untested = False
                     if not verify_command or verify_command in str(args.get("command", "")):

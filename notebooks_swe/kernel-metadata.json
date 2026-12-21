@@ -10,6 +10,6 @@
   "enable_internet": true,
   "dataset_sources": ["zerosg5/varmaan-code"],
   "competition_sources": [],
-  "kernel_sources": ["zerosg5/varmaan-qwen3-30b-coder-train"],
+  "kernel_sources": ["zerosg5/varmaan-devstral-dpo-only"],
   "model_sources": []
 }

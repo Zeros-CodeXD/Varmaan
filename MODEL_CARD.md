@@ -8,54 +8,64 @@ tags:
   - code
   - agent
   - tool-calling
-  - grpo
-  - rlvr
+  - dpo
+  - qlora
   - devstral
   - varmaan
 ---
 
-# Varmaan-24B (Devstral-Small-2507 Derivative)
+# Varmaan-24B (`v19 SFT+DPO`, Devstral-Small-2507 Derivative)
 
-**Varmaan-24B** is an open-weights, Apache-2.0 agentic software engineering adapter fine-tuned on top of [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507) using multi-turn execution-verified trajectories and sandboxed GRPO (RLVR).
+**Varmaan-24B** is an open-weights, Apache-2.0 agentic software engineering LoRA adapter fine-tuned on top of [`Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507) using uncontaminated execution-verified trajectories and a device-safe pure-PyTorch offline DPO pass.
 
-Varmaan is designed to navigate repositories safely under tight observation caps, locate root causes with targeted reads, apply surgical patches, and verify every edit against real unit tests or compilers before concluding.
-
----
-
-## Training & Alignment Recipe
-
-1. **Data Mix (`--v3-devstral`):**
-   - **Real Multi-File Repository Trajectories:** Resolved `SWE-bench/SWE-smith-trajectories` normalized to Mistral Tekken `[TOOL_CALLS]` / `tool` turns using chronological windowing (exploration, patch edits, and final test verification within compact token limits).
-   - **Hard Execution-Verified Problems:** Streamed from `bigcode/bigcodebench`, `open-r1/verifiable-coding-problems-python`, `PrimeIntellect/verifiable-coding-problems`, and `deepmind/code_contests`, plus curated Python/JavaScript multi-file and defensive security repairs.
-   - **Train-to-Inference Truncation Alignment:** Every historical tool result is capped at `150` lines / `4,000` characters (`truncate_tool_output`) matching the live runtime.
-2. **Stage 1 — Assistant-Only QLoRA SFT (`training/train_varmaan.py`):**
-   - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` across dual Tesla T4 GPUs (`fp16`), `r=32`, `lora_alpha=64` (`use_rslora=True`), `neftune_noise_alpha=5.0`, cosine LR `2e-5`, `1` epoch (`120` steps) with non-assistant tokens masked (`-100`).
-3. **Stage 2 — Sandboxed GRPO (RLVR):**
-   - Multi-part verifier (`compute_reward_signals`) scoring Mistral Tekken tool-call formatting, `ast.parse` / `node --check` syntax checks, and isolated subprocess unit-test execution (`20` steps with adaptive intermediate checkpoints).
+Varmaan is designed to navigate repositories safely under tight observation caps (`150` lines / `4,000` chars per tool result), locate root causes with targeted reads, apply surgical patches, and verify every edit against real unit tests or compilers before concluding.
 
 ---
 
-## Benchmarks & Observed Training Metrics (Base Devstral-24B vs. Varmaan-24B v18)
+## Training & Alignment Recipe (`v19 SFT+DPO`)
 
-- **v18 Training Verified (`zerosg5/varmaan-qwen3-30b-coder-train`):** `1,002` validated trajectories (`717` `SWE-bench/SWE-smith-trajectories`, `149` `bigcode/bigcodebench`, `134` `deepmind/code_contests`, `2` persona), `120` QLoRA SFT steps (`37.8%` supervised response tokens), final `eval_loss: 0.2824` (`train_loss: 0.3362`).
-- **v19 Recipe Staged:** Adds 30% direct-code completion anchors, `--dpo-output` sandbox-verified preference pairs, gentle SFT LoRA (`lora_alpha=r`, `lr=1e-5`, no NEFTune noise), and `--stage dpo` to recover HumanEval + Python multi-file accuracy.
+1. **Uncontaminated Data Mix (`dataset/build_varmaan_dataset.py`):**
+   - **`682` validated multi-turn traces** (`301` `SWE-bench/SWE-smith-trajectories`, `230` `deepmind/code_contests`, `149` `bigcode/bigcodebench`, `2` persona) normalized to Mistral Tekken `[TOOL_CALLS]` / `tool` turns.
+   - All benchmark-leaking curated entries were removed and replaced with disjoint sandbox-verified Python/JS tasks (`test_no_curated_benchmark_leakage_and_dpo_diff_window`).
+   - **`379` sandbox-verified DPO preference pairs** (`330` tool-calling, `49` direct-code; diff positions `p50=64c`, `p90=214c`, `max=1,197c`).
+   - **Train-to-Inference Truncation Alignment:** Every historical tool output is capped at `150` lines / `4,000` chars (`truncate_tool_output`) matching the live runtime.
+2. **Stage 1 — Gentle Assistant-Only QLoRA SFT (`zerosg5/varmaan-qwen3-30b-coder-train`):**
+   - 4-bit `unsloth/Devstral-Small-2507-unsloth-bnb-4bit` on dual Tesla T4 GPUs (`fp16`), `r=32`, `lora_alpha=32`, `lr=1e-5`, non-assistant tokens masked (`-100`), `kept=682 skipped=0 max_seq_len=2048 supervised_pct=26.1%`.
+   - Final observed metrics: **`eval_loss: 0.3749`**, `train_loss: 0.4749` (`5h 50m`).
+3. **Stage 2 — Device-Safe Pure-PyTorch Offline DPO (`zerosg5/varmaan-devstral-dpo-only`):**
+   - Replaced TRL's `DPOTrainer` (multi-GPU `cuda:0`/`cuda:1` device mismatch) with a cached pure-PyTorch DPO loop (`_run_pure_dpo_loop`) over `120` sandbox-verified pairs (`30` steps × `grad_accum=4`).
+   - Reference log-probs precomputed in `761.9s` (`12m 42s`).
+   - Step progression: Step 1 `loss=0.3844 acc=0.75 margin=1.1047` → Step 15 `loss=0.0892 acc=1.00 margin=5.0394` → Step 30 **`loss=0.0849 acc=1.00 margin=5.9707 grad_norm=1.668`** (`55m 45s`).
+   - Exported `dpo/final_dpo_adapter` + `export/Modelfile`.
 
-| Benchmark Suite | Base Devstral-24B (Observed) | Varmaan-24B v18 (Observed) | Notes |
+---
+
+## Benchmarks (Observed Uncontaminated Kaggle `T4 x2` Runs)
+
+Recorded from `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark` (v8, fixed EvalPlus MBPP+ grader, train-set leakage guard enabled, `review_passes=0`):
+
+| Benchmark Suite | Base `Devstral-24B` | `Varmaan-24B` (`v19 SFT+DPO`) | Notes |
 |---|---:|---:|---|
-| HumanEval (40 tasks, `review=0`) | `40/40 (100.0%)` (`794.9s`) | `37/40 (92.5%)` (`986.7s`) | Single-pass Python execution |
-| Frontend Canvas UI (5 checks) | `5/5 (100.0%)` (`4493` chars) | `5/5 (100.0%)` (`4162` chars) | HTML5 Canvas + `node --check` |
-| 11-Task Category Suite | `9/11 (81.8%)` (`3720.6s`) | `5/11 (45.5%)` (`4858.7s`) | Bug Repair `2/3`, DSA `2/3`, Security `0/2`, Multi-File `1/3` |
-| SWE-bench Lite Subset (10 tasks) | `0/10 (0.0%)` (`7660.9s`) | `0/2` (Stopped @ 5h quota) | Tool loop stable (`steps=16, tools=16`, zero `raw_no_tool_call`) |
+| **HumanEval (40 tasks)** | `40/40 (100.0%)` | **`39/40 (97.5%)`** | `0W / 1L` (missed `HumanEval/32`) |
+| **MBPP+ (50 tasks, EvalPlus)** | `42/50 (84.0%)` | **`41/50 (82.0%)`** | `0W / 1L` (missed `71`) |
+| **Clean Agent Suite (11 tasks)** | `10/11 (90.9%)` | **`9/11 (81.8%)`** | **`avg_steps=5.89` vs `7.40` (~20% fewer steps)**; `1W / 2L` (won `py_multifile_expr_eval`, lost `py_csv_quoted_parser` & `js_safe_html_render`) |
+| **Combined (101 tasks)** | `92/101 (91.1%)` | **`89/101 (88.1%)`** | Higher step efficiency; `no_tool=12` vs `11`, `loops=1` vs `1` |
 
-*(Recorded from completed Kaggle `T4 x2` logs `zerosg5/varmaan-devstral-base-vs-sft-comparison` and `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark`.)*
+---
+
+## Limitations & Experimental Branches
+
+- **Raw pass rate vs. Base:** `Varmaan-24B v19 SFT+DPO` trails Base `Devstral-Small-2507` by 1 task on each suite (`89/101` vs `92/101` combined). Its primary measured win is **~20% fewer agent steps** (`5.89` vs `7.40`) on multi-file tasks plus the verified agent harness, SSRF-safe web tools, and inspection checks.
+- **Single-file UI branch (`v20 UI` — NOT released as main weights):** A separate experimental UI fine-tune (`zerosg5/varmaan-devstral-v20-ui`) improved visual polish and accent-color diversity (`5/6 = 83%` unique primary colors vs Base `3/6 = 50%` in blind Playwright Arena eval v2), but finished **`0/6`** complete HTML files at `max_new_tokens=4096` due to greedy CSS/base64 repetition loops (`do_sample=False`). It is held back from the main release; the model-agnostic UI grounding and Playwright audit modules (`varmaan_agent/design_system.py`, `varmaan_agent/ui_inspect.py`, `training/eval_ui_arena.py`) are included in the repository.
 
 ---
 
 ## Quickstart
 
-### 1. Run Locally with Ollama
+### 1. Download Weights & Run Locally with Ollama
 ```bash
-ollama create varmaan-24b -f export/Modelfile
+pip install kaggle
+python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
 ollama run varmaan-24b
 ```
 
@@ -66,16 +76,17 @@ from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent
 client = OpenAICompatClient(base_url="http://127.0.0.1:11434/v1", model="varmaan-24b")
 agent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)
 result = agent.run("Fix failing tests", verify_command="pytest -q")
+print(result.success, result.final_message)
 ```
 Set `VARMAAN_BASE_URL` and `VARMAAN_API_KEY` to point the CLI or Python API at any local Ollama instance or hosted OpenAI-compatible GPU server.
 
 ### 3. CLI Agent Loop (with Optional Web Search)
 ```bash
-python -m varmaan_agent.cli --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q" --web
+varmaan --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q" --web
 ```
 
 ---
 
 ## License & Attribution
-- Derived from `Devstral-Small-2507` under the **Apache License 2.0**.
-- Training, sandbox, agent runtime, and evaluation scripts are maintained openly in this repository.
+- Derived from [`mistralai/Devstral-Small-2507`](https://huggingface.co/mistralai/Devstral-Small-2507) under the **Apache License 2.0**.
+- Training, sandbox, agent runtime, UI inspection, and evaluation scripts are maintained openly in [`Zeros-CodeXD/Varmaan`](https://github.com/Zeros-CodeXD/Varmaan).

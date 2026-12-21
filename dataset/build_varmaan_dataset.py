@@ -70,439 +70,344 @@ PERSONA_EXAMPLES: list[dict[str, Any]] = [
 
 _CURATED_AGENTIC_PROBS: list[dict[str, Any]] = [
     {
-        "task_id": "curated_js_sliding_rate_limiter",
-        "language": "javascript",
+        "task_id": "curated_py_sqlite_param_query",
+        "language": "python",
         "style": "bugfix",
-        "target_file": "src/limiter.js",
-        "test_file": "tests/limiter.test.js",
-        "test_command": "node tests/limiter.test.js",
+        "target_file": "db/users.py",
+        "test_file": "tests/test_users.py",
+        "test_command": "python tests/test_users.py",
         "prompt": (
-            "Explore the workspace, fix createLimiter(limit, windowMs) in src/limiter.js so timestamps older than "
-            "nowMs - windowMs (ts < nowMs - windowMs) are pruned per key before checking the limit, and verify with node tests/limiter.test.js."
+            "Explore db/ and tests/. Fix find_users_by_role(conn, role) in db/users.py to eliminate SQL injection "
+            "using parameterized queries and return matching (id, name) tuples sorted by id, then verify with python tests/test_users.py."
         ),
         "files": {
-            "src/limiter.js": (
-                "function createLimiter(limit, windowMs) {\n"
-                "  const hits = new Map();\n"
-                "  return function allowRequest(key, nowMs) {\n"
-                "    const arr = hits.get(key) || [];\n"
-                "    if (arr.length >= limit) return false;\n"
-                "    arr.push(nowMs);\n"
-                "    hits.set(key, arr);\n"
-                "    return true;\n"
-                "  };\n"
-                "}\nmodule.exports = { createLimiter };\n"
+            "db/__init__.py": "",
+            "db/users.py": (
+                "import sqlite3\n\n"
+                "def find_users_by_role(conn: sqlite3.Connection, role: str) -> list[tuple[int, str]]:\n"
+                "    query = f\"SELECT id, name FROM users WHERE role = '{role}' ORDER BY id\"\n"
+                "    return conn.execute(query).fetchall()\n"
             ),
-            "tests/limiter.test.js": (
+            "tests/test_users.py": (
+                "import sqlite3, sys, pathlib\n"
+                "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
+                "from db.users import find_users_by_role\n"
+                "conn = sqlite3.connect(':memory:')\n"
+                "conn.execute('CREATE TABLE users (id INTEGER, name TEXT, role TEXT)')\n"
+                "conn.executemany('INSERT INTO users VALUES (?, ?, ?)', [(1, 'Asha', 'admin'), (2, 'Dev', 'member'), (3, 'Riya', 'admin')])\n"
+                "assert find_users_by_role(conn, 'admin') == [(1, 'Asha'), (3, 'Riya')]\n"
+                "assert find_users_by_role(conn, \"' OR '1'='1\") == []\n"
+                "print('OK')\n"
+            ),
+        },
+        "reference_code": (
+            "import sqlite3\n\n"
+            "def find_users_by_role(conn: sqlite3.Connection, role: str) -> list[tuple[int, str]]:\n"
+            "    return conn.execute(\n"
+            "        'SELECT id, name FROM users WHERE role = ? ORDER BY id',\n"
+            "        (role,),\n"
+            "    ).fetchall()\n"
+        ),
+    },
+    {
+        "task_id": "curated_py_apache_log_stats",
+        "language": "python",
+        "style": "bugfix",
+        "target_file": "logs/stats.py",
+        "test_file": "tests/test_stats.py",
+        "test_command": "python tests/test_stats.py",
+        "prompt": (
+            "Fix summarize_access_logs(lines) in logs/stats.py so malformed lines are skipped and the returned dict "
+            "contains accurate status_counts (grouped by HTTP status class like '2xx', '4xx', '5xx') and top_path, "
+            "then verify with python tests/test_stats.py."
+        ),
+        "files": {
+            "logs/__init__.py": "",
+            "logs/stats.py": (
+                "def summarize_access_logs(lines: list[str]) -> dict:\n"
+                "    return {'status_counts': {}, 'top_path': None}\n"
+            ),
+            "tests/test_stats.py": (
+                "import sys, pathlib\n"
+                "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
+                "from logs.stats import summarize_access_logs\n"
+                "sample = [\n"
+                "    '127.0.0.1 - - [10/Oct/2026:13:55:36 +0000] \"GET /api/items HTTP/1.1\" 200 512',\n"
+                "    '127.0.0.1 - - [10/Oct/2026:13:55:37 +0000] \"POST /api/items HTTP/1.1\" 201 128',\n"
+                "    '127.0.0.1 - - [10/Oct/2026:13:55:38 +0000] \"GET /missing HTTP/1.1\" 404 64',\n"
+                "    'corrupt line without format',\n"
+                "    '127.0.0.1 - - [10/Oct/2026:13:55:39 +0000] \"GET /api/items HTTP/1.1\" 502 0',\n"
+                "]\n"
+                "res = summarize_access_logs(sample)\n"
+                "assert res['status_counts'] == {'2xx': 2, '4xx': 1, '5xx': 1}, res\n"
+                "assert res['top_path'] == '/api/items', res\n"
+                "assert summarize_access_logs(['bad']) == {'status_counts': {}, 'top_path': None}\n"
+                "print('OK')\n"
+            ),
+        },
+        "reference_code": (
+            "import re\n"
+            "from collections import Counter\n\n"
+            "_LOG_RE = re.compile(r'\"\w+\s+([^\s?]+)[^\"]*\"\s+(\d{3})\s+\d+')\n\n"
+            "def summarize_access_logs(lines: list[str]) -> dict:\n"
+            "    status_counts: Counter[str] = Counter()\n"
+            "    path_counts: Counter[str] = Counter()\n"
+            "    for raw in lines:\n"
+            "        m = _LOG_RE.search(raw)\n"
+            "        if not m:\n"
+            "            continue\n"
+            "        path, code = m.group(1), m.group(2)\n"
+            "        status_counts[f'{code[0]}xx'] += 1\n"
+            "        path_counts[path] += 1\n"
+            "    top_path = path_counts.most_common(1)[0][0] if path_counts else None\n"
+            "    return {'status_counts': dict(sorted(status_counts.items())), 'top_path': top_path}\n"
+        ),
+    },
+    {
+        "task_id": "curated_js_hmac_verify",
+        "language": "javascript",
+        "style": "bugfix",
+        "target_file": "src/webhook.js",
+        "test_file": "tests/webhook.test.js",
+        "test_command": "node tests/webhook.test.js",
+        "prompt": (
+            "Explore src/ and tests/. Fix verifySignature(payload, headerSig, secret) in src/webhook.js to compute "
+            "the HMAC-SHA256 hex digest with prefix 'sha256=' and compare using crypto.timingSafeEqual safely on "
+            "equal-length Buffers, returning false on malformed or mismatched signatures. Verify with node tests/webhook.test.js."
+        ),
+        "files": {
+            "src/webhook.js": (
+                "const crypto = require('crypto');\n\n"
+                "function verifySignature(payload, headerSig, secret) {\n"
+                "  return headerSig === `sha256=${crypto.createHash('sha256').update(payload).digest('hex')}`;\n"
+                "}\nmodule.exports = { verifySignature };\n"
+            ),
+            "tests/webhook.test.js": (
                 "const assert = require('assert');\n"
-                "const { createLimiter } = require('../src/limiter');\n"
-                "const allow = createLimiter(2, 1000);\n"
-                "assert.strictEqual(allow('u1', 100), true);\n"
-                "assert.strictEqual(allow('u1', 200), true);\n"
-                "assert.strictEqual(allow('u1', 300), false);\n"
-                "assert.strictEqual(allow('u1', 1101), true);\n"
-                "assert.strictEqual(allow('u1', 1200), false);\n"
-                "assert.strictEqual(allow('u1', 1201), true);\n"
+                "const crypto = require('crypto');\n"
+                "const { verifySignature } = require('../src/webhook');\n"
+                "const payload = JSON.stringify({ event: 'invoice.paid', id: 42 });\n"
+                "const secret = 'whsec_test_99';\n"
+                "const good = 'sha256=' + crypto.createHmac('sha256', secret).update(payload).digest('hex');\n"
+                "assert.strictEqual(verifySignature(payload, good, secret), true);\n"
+                "assert.strictEqual(verifySignature(payload, good, 'wrong'), false);\n"
+                "assert.strictEqual(verifySignature(payload, 'sha256=deadbeef', secret), false);\n"
+                "assert.strictEqual(verifySignature(payload, '', secret), false);\n"
+                "assert.strictEqual(verifySignature(payload, null, secret), false);\n"
                 "console.log('OK');\n"
             ),
         },
         "reference_code": (
-            "function createLimiter(limit, windowMs) {\n"
-            "  const hits = new Map();\n"
-            "  return function allowRequest(key, nowMs) {\n"
-            "    const cutoff = nowMs - windowMs;\n"
-            "    const recent = (hits.get(key) || []).filter((ts) => ts >= cutoff);\n"
-            "    if (recent.length >= limit) {\n"
-            "      hits.set(key, recent);\n"
-            "      return false;\n"
-            "    }\n"
-            "    recent.push(nowMs);\n"
-            "    hits.set(key, recent);\n"
-            "    return true;\n"
-            "  };\n"
-            "}\nmodule.exports = { createLimiter };\n"
-        ),
-        "tests_code": (
-            "const assert = require('assert');\n"
-            "const allow = createLimiter(2, 1000);\n"
-            "assert.strictEqual(allow('u1', 100), true);\n"
-            "assert.strictEqual(allow('u1', 200), true);\n"
-            "assert.strictEqual(allow('u1', 300), false);\n"
-            "assert.strictEqual(allow('u1', 1101), true);\n"
-            "console.log('OK');"
+            "const crypto = require('crypto');\n\n"
+            "function verifySignature(payload, headerSig, secret) {\n"
+            "  if (typeof headerSig !== 'string' || typeof secret !== 'string' || !secret) return false;\n"
+            "  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(String(payload)).digest('hex');\n"
+            "  const a = Buffer.from(headerSig, 'utf8');\n"
+            "  const b = Buffer.from(expected, 'utf8');\n"
+            "  if (a.length !== b.length) return false;\n"
+            "  return crypto.timingSafeEqual(a, b);\n"
+            "}\nmodule.exports = { verifySignature };\n"
         ),
     },
     {
-        "task_id": "curated_py_multifile_ast_eval",
-        "language": "python",
+        "task_id": "curated_js_event_bus",
+        "language": "javascript",
         "style": "multifile",
-        "target_file": "pkg/evaluator.py",
-        "test_file": "tests/test_evaluator.py",
-        "test_command": "python tests/test_evaluator.py",
+        "target_file": "lib/bus.js",
+        "test_file": "tests/bus.test.js",
+        "test_command": "node tests/bus.test.js",
         "prompt": (
-            "Explore the multi-file package under pkg/, implement safe arithmetic expression evaluation "
-            "in pkg/evaluator.py supporting +, -, *, /, **, parentheses, unary minus, and variable lookup, "
-            "and verify with python tests/test_evaluator.py."
+            "Explore lib/ and tests/. Fix EventBus in lib/bus.js so on(), once(), off(), and emit() work reliably, "
+            "once() handlers fire exactly once even if they throw or re-emit, and off() removes matching listeners. "
+            "Verify with node tests/bus.test.js."
+        ),
+        "files": {
+            "lib/bus.js": (
+                "class EventBus {\n"
+                "  constructor() { this.map = new Map(); }\n"
+                "  on(event, fn) {}\n"
+                "  once(event, fn) {}\n"
+                "  off(event, fn) {}\n"
+                "  emit(event, payload) {}\n"
+                "}\nmodule.exports = { EventBus };\n"
+            ),
+            "tests/bus.test.js": (
+                "const assert = require('assert');\n"
+                "const { EventBus } = require('../lib/bus');\n"
+                "const bus = new EventBus();\n"
+                "const log = [];\n"
+                "const h1 = (v) => log.push('on:' + v);\n"
+                "bus.on('msg', h1);\n"
+                "bus.once('msg', (v) => log.push('once:' + v));\n"
+                "bus.emit('msg', 1);\n"
+                "bus.emit('msg', 2);\n"
+                "bus.off('msg', h1);\n"
+                "bus.emit('msg', 3);\n"
+                "assert.deepStrictEqual(log, ['on:1', 'once:1', 'on:2']);\n"
+                "const removable = () => log.push('rem');\n"
+                "bus.once('tick', removable);\n"
+                "bus.off('tick', removable);\n"
+                "bus.emit('tick', 0);\n"
+                "assert.strictEqual(log.includes('rem'), false);\n"
+                "console.log('OK');\n"
+            ),
+        },
+        "reference_code": (
+            "class EventBus {\n"
+            "  constructor() {\n"
+            "    this.map = new Map();\n"
+            "  }\n"
+            "  on(event, fn) {\n"
+            "    const list = this.map.get(event) || [];\n"
+            "    list.push({ fn, once: false });\n"
+            "    this.map.set(event, list);\n"
+            "  }\n"
+            "  once(event, fn) {\n"
+            "    const list = this.map.get(event) || [];\n"
+            "    list.push({ fn, once: true });\n"
+            "    this.map.set(event, list);\n"
+            "  }\n"
+            "  off(event, fn) {\n"
+            "    const list = this.map.get(event);\n"
+            "    if (!list) return;\n"
+            "    this.map.set(event, list.filter((entry) => entry.fn !== fn));\n"
+            "  }\n"
+            "  emit(event, payload) {\n"
+            "    const snapshot = (this.map.get(event) || []).slice();\n"
+            "    if (!snapshot.length) return;\n"
+            "    this.map.set(event, snapshot.filter((entry) => !entry.once));\n"
+            "    for (const entry of snapshot) {\n"
+            "      entry.fn(payload);\n"
+            "    }\n"
+            "  }\n"
+            "}\nmodule.exports = { EventBus };\n"
+        ),
+    },
+    {
+        "task_id": "curated_py_semver_matcher",
+        "language": "python",
+        "style": "bugfix",
+        "target_file": "pkg/semver.py",
+        "test_file": "tests/test_semver.py",
+        "test_command": "python tests/test_semver.py",
+        "prompt": (
+            "Fix parse_semver(raw) and compare_semver(a, b) in pkg/semver.py so numeric core parts compare as ints "
+            "(not strings), stable releases rank higher than prereleases of the same core version, and invalid input "
+            "raises ValueError. Verify with python tests/test_semver.py."
         ),
         "files": {
             "pkg/__init__.py": "",
-            "pkg/errors.py": "class EvalError(ValueError):\n    pass\n",
-            "pkg/evaluator.py": "from pkg.errors import EvalError\n\ndef eval_expr(expr: str, env: dict[str, float] | None = None) -> float:\n    raise EvalError('Not implemented')\n",
-            "tests/test_evaluator.py": (
+            "pkg/semver.py": (
+                "def parse_semver(raw: str) -> tuple[int, int, int, str]:\n"
+                "    parts = raw.split('.')\n"
+                "    return (int(parts[0]), int(parts[1]), int(parts[2]), '')\n\n"
+                "def compare_semver(a: str, b: str) -> int:\n"
+                "    return -1 if a < b else (1 if a > b else 0)\n"
+            ),
+            "tests/test_semver.py": (
                 "import sys, pathlib\n"
                 "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
-                "from pkg.evaluator import eval_expr\n"
-                "from pkg.errors import EvalError\n"
-                "assert eval_expr('2 + 3 * 4') == 14\n"
-                "assert eval_expr('-(x + 2) ** 2', {'x': 3}) == -25\n"
+                "from pkg.semver import parse_semver, compare_semver\n"
+                "assert parse_semver('1.10.2-alpha.1') == (1, 10, 2, 'alpha.1')\n"
+                "assert compare_semver('1.10.0', '1.2.0') == 1\n"
+                "assert compare_semver('2.0.0-rc.1', '2.0.0') == -1\n"
+                "assert compare_semver('2.0.0-alpha.2', '2.0.0-alpha.10') == -1\n"
+                "assert compare_semver('1.2.3', '1.2.3') == 0\n"
                 "try:\n"
-                "    eval_expr('__import__(\"os\")')\n"
-                "    raise AssertionError('Expected EvalError')\n"
-                "except EvalError:\n"
+                "    parse_semver('1.2')\n"
+                "    raise AssertionError('Expected ValueError')\n"
+                "except ValueError:\n"
                 "    pass\n"
                 "print('OK')\n"
             ),
         },
         "reference_code": (
-            "import ast\nimport operator\nfrom pkg.errors import EvalError\n\n"
-            "_BIN_OPS = {\n"
-            "    ast.Add: operator.add,\n    ast.Sub: operator.sub,\n"
-            "    ast.Mult: operator.mul,\n    ast.Div: operator.truediv,\n    ast.Pow: operator.pow,\n"
-            "}\n"
-            "_UNARY_OPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}\n\n"
-            "def eval_expr(expr: str, env: dict[str, float] | None = None) -> float:\n"
-            "    scope = env or {}\n"
-            "    try:\n        node = ast.parse(expr, mode='eval').body\n"
-            "    except SyntaxError as exc:\n        raise EvalError(str(exc)) from exc\n"
-            "    def _walk(cur):\n"
-            "        if isinstance(cur, ast.Constant) and isinstance(cur.value, (int, float)):\n"
-            "            return cur.value\n"
-            "        if isinstance(cur, ast.Name) and cur.id in scope:\n"
-            "            return scope[cur.id]\n"
-            "        if isinstance(cur, ast.BinOp) and type(cur.op) in _BIN_OPS:\n"
-            "            return _BIN_OPS[type(cur.op)](_walk(cur.left), _walk(cur.right))\n"
-            "        if isinstance(cur, ast.UnaryOp) and type(cur.op) in _UNARY_OPS:\n"
-            "            return _UNARY_OPS[type(cur.op)](_walk(cur.operand))\n"
-            "        raise EvalError(f'Unsupported expression node: {type(cur).__name__}')\n"
-            "    return _walk(node)\n"
+            "import re\n\n"
+            "_SEMVER_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$')\n\n"
+            "def parse_semver(raw: str) -> tuple[int, int, int, str]:\n"
+            "    m = _SEMVER_RE.match(raw.strip())\n"
+            "    if not m:\n"
+            "        raise ValueError(f'Invalid semver: {raw!r}')\n"
+            "    return (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4) or '')\n\n"
+            "def _pre_key(pre: str) -> list[tuple[int, object]]:\n"
+            "    return [(0, int(tok)) if tok.isdigit() else (1, tok) for tok in pre.split('.')]\n\n"
+            "def compare_semver(a: str, b: str) -> int:\n"
+            "    pa, pb = parse_semver(a), parse_semver(b)\n"
+            "    if pa[:3] != pb[:3]:\n"
+            "        return -1 if pa[:3] < pb[:3] else 1\n"
+            "    if pa[3] == pb[3]:\n"
+            "        return 0\n"
+            "    if not pa[3]:\n"
+            "        return 1\n"
+            "    if not pb[3]:\n"
+            "        return -1\n"
+            "    ka, kb = _pre_key(pa[3]), _pre_key(pb[3])\n"
+            "    return -1 if ka < kb else (1 if ka > kb else 0)\n"
         ),
     },
     {
-        "task_id": "curated_js_async_queue",
-        "language": "javascript",
-        "style": "multifile",
-        "target_file": "lib/queue.js",
-        "test_file": "tests/queue.test.js",
-        "test_command": "node tests/queue.test.js",
-        "prompt": (
-            "Explore lib/ and tests/, fix ConcurrentQueue(concurrency) in lib/queue.js so at most "
-            "`concurrency` async tasks run simultaneously and returned promises resolve/reject properly, "
-            "then verify with node tests/queue.test.js."
-        ),
-        "files": {
-            "lib/queue.js": "class ConcurrentQueue {\n  constructor(concurrency) { this.concurrency = concurrency; }\n  enqueue(fn) { return fn(); }\n}\nmodule.exports = { ConcurrentQueue };\n",
-            "tests/queue.test.js": (
-                "const assert = require('assert');\n"
-                "const { ConcurrentQueue } = require('../lib/queue');\n"
-                "(async () => {\n"
-                "  const q = new ConcurrentQueue(2);\n"
-                "  let active = 0, peak = 0;\n"
-                "  const job = (v) => q.enqueue(async () => {\n"
-                "    active++; peak = Math.max(peak, active);\n"
-                "    await new Promise((r) => setTimeout(r, 15));\n"
-                "    active--; return v * 2;\n"
-                "  });\n"
-                "  const res = await Promise.all([job(1), job(2), job(3), job(4)]);\n"
-                "  assert.deepStrictEqual(res, [2, 4, 6, 8]);\n"
-                "  assert.ok(peak <= 2, `peak=${peak}`);\n"
-                "  console.log('OK');\n"
-                "})();\n"
-            ),
-        },
-        "reference_code": (
-            "class ConcurrentQueue {\n"
-            "  constructor(concurrency = 1) {\n"
-            "    this.concurrency = Math.max(1, concurrency);\n"
-            "    this.active = 0;\n"
-            "    this.pending = [];\n"
-            "  }\n"
-            "  enqueue(fn) {\n"
-            "    return new Promise((resolve, reject) => {\n"
-            "      this.pending.push({ fn, resolve, reject });\n"
-            "      this._drain();\n"
-            "    });\n"
-            "  }\n"
-            "  _drain() {\n"
-            "    while (this.active < this.concurrency && this.pending.length > 0) {\n"
-            "      const { fn, resolve, reject } = this.pending.shift();\n"
-            "      this.active++;\n"
-            "      Promise.resolve().then(fn).then(resolve, reject).finally(() => {\n"
-            "        this.active--;\n"
-            "        this._drain();\n"
-            "      });\n"
-            "    }\n"
-            "  }\n"
-            "}\nmodule.exports = { ConcurrentQueue };\n"
-        ),
-        "tests_code": (
-            "const assert = require('assert');\n"
-            "(async () => {\n"
-            "  const q = new ConcurrentQueue(2);\n"
-            "  const res = await Promise.all([q.enqueue(async () => 2), q.enqueue(async () => 4)]);\n"
-            "  assert.deepStrictEqual(res, [2, 4]);\n"
-            "  console.log('OK');\n"
-            "})();"
-        ),
-    },
-    {
-        "task_id": "curated_py_safe_path",
-        "language": "python",
-        "style": "bugfix",
-        "target_file": "sec_paths.py",
-        "test_file": "test_sec_paths.py",
-        "test_command": "python test_sec_paths.py",
-        "prompt": (
-            "Fix safe_join(root, rel_path) in sec_paths.py to resolve symlinks/dot-segments safely and "
-            "raise ValueError if the resolved target escapes root, verifying with python test_sec_paths.py."
-        ),
-        "files": {
-            "sec_paths.py": (
-                "from pathlib import Path\n\n"
-                "def safe_join(root: str | Path, rel_path: str) -> Path:\n"
-                "    return Path(root) / rel_path\n"
-            ),
-            "test_sec_paths.py": (
-                "import tempfile\nfrom pathlib import Path\nfrom sec_paths import safe_join\n"
-                "with tempfile.TemporaryDirectory() as d:\n"
-                "    p = safe_join(d, 'sub/file.txt')\n"
-                "    assert p == Path(d).resolve() / 'sub' / 'file.txt'\n"
-                "    for bad in ('../etc/passwd', '/abs/path', 'a/../../outside'):\n"
-                "        try:\n            safe_join(d, bad)\n            raise AssertionError(bad)\n"
-                "        except ValueError:\n            pass\n"
-                "print('OK')\n"
-            ),
-        },
-        "reference_code": (
-            "from pathlib import Path\n\n"
-            "def safe_join(root: str | Path, rel_path: str) -> Path:\n"
-            "    if Path(rel_path).is_absolute():\n"
-            "        raise ValueError(f'Absolute path blocked: {rel_path}')\n"
-            "    base = Path(root).resolve()\n"
-            "    target = (base / rel_path).resolve()\n"
-            "    if target != base and base not in target.parents:\n"
-            "        raise ValueError(f'Path traversal blocked: {rel_path}')\n"
-            "    return target\n"
-        ),
-        "tests_code": (
-            "import tempfile\n"
-            "from pathlib import Path\n"
-            "with tempfile.TemporaryDirectory() as d:\n"
-            "    assert safe_join(d, 'sub/file.txt') == Path(d).resolve() / 'sub' / 'file.txt'\n"
-            "    try:\n        safe_join(d, '../etc/passwd')\n        raise AssertionError('Expected ValueError')\n"
-            "    except ValueError:\n        pass\n"
-        ),
-    },
-    {
-        "task_id": "curated_py_lru_eviction",
-        "language": "python",
-        "style": "bugfix",
-        "target_file": "lru_cache.py",
-        "test_file": "test_lru_cache.py",
-        "test_command": "python test_lru_cache.py",
-        "prompt": (
-            "Fix LRUCache(capacity) in lru_cache.py so get() refreshes recency order and put() evicts "
-            "the true least-recently-used key, verifying with python test_lru_cache.py."
-        ),
-        "files": {
-            "lru_cache.py": (
-                "from collections import OrderedDict\n\n"
-                "class LRUCache:\n"
-                "    def __init__(self, capacity: int):\n"
-                "        self.capacity = capacity\n"
-                "        self.cache = OrderedDict()\n"
-                "    def get(self, key):\n"
-                "        return self.cache.get(key)\n"
-                "    def put(self, key, value) -> None:\n"
-                "        self.cache[key] = value\n"
-                "        if len(self.cache) > self.capacity:\n"
-                "            self.cache.popitem(last=False)\n"
-            ),
-            "test_lru_cache.py": (
-                "from lru_cache import LRUCache\n"
-                "c = LRUCache(2)\n"
-                "c.put('a', 1)\nc.put('b', 2)\n"
-                "assert c.get('a') == 1\n"
-                "c.put('c', 3)\n"
-                "assert c.get('b') is None\n"
-                "assert c.get('a') == 1 and c.get('c') == 3\n"
-                "print('OK')\n"
-            ),
-        },
-        "reference_code": (
-            "from collections import OrderedDict\n\n"
-            "class LRUCache:\n"
-            "    def __init__(self, capacity: int):\n"
-            "        self.capacity = max(1, capacity)\n"
-            "        self.cache = OrderedDict()\n"
-            "    def get(self, key):\n"
-            "        if key not in self.cache:\n"
-            "            return None\n"
-            "        self.cache.move_to_end(key)\n"
-            "        return self.cache[key]\n"
-            "    def put(self, key, value) -> None:\n"
-            "        if key in self.cache:\n"
-            "            self.cache.move_to_end(key)\n"
-            "        self.cache[key] = value\n"
-            "        if len(self.cache) > self.capacity:\n"
-            "            self.cache.popitem(last=False)\n"
-        ),
-        "tests_code": (
-            "c = LRUCache(2)\nc.put('a', 1)\nc.put('b', 2)\n"
-            "assert c.get('a') == 1\nc.put('c', 3)\n"
-            "assert c.get('b') is None\nassert c.get('c') == 3\n"
-        ),
-    },
-    {
-        "task_id": "curated_js_html_sanitizer",
-        "language": "javascript",
-        "style": "bugfix",
-        "target_file": "src/sanitize.js",
-        "test_file": "tests/sanitize.test.js",
-        "test_command": "node tests/sanitize.test.js",
-        "prompt": (
-            "Fix escapeHtml(text) and buildSafeAnchor(label, url) in src/sanitize.js to escape HTML entities "
-            "and allow only http:// or https:// URLs, then verify with node tests/sanitize.test.js."
-        ),
-        "files": {
-            "src/sanitize.js": (
-                "function escapeHtml(text) { return String(text); }\n"
-                "function buildSafeAnchor(label, url) { return `<a href=\"${url}\">${label}</a>`; }\n"
-                "module.exports = { escapeHtml, buildSafeAnchor };\n"
-            ),
-            "tests/sanitize.test.js": (
-                "const assert = require('assert');\n"
-                "const { escapeHtml, buildSafeAnchor } = require('../src/sanitize');\n"
-                "assert.strictEqual(escapeHtml('<b>\"a\" & \\'b\\'</b>'), '&lt;b&gt;&quot;a&quot; &amp; &#39;b&#39;&lt;/b&gt;');\n"
-                "assert.strictEqual(buildSafeAnchor('<i>Go</i>', 'https://example.com'), '<a href=\"https://example.com\">&lt;i&gt;Go&lt;/i&gt;</a>');\n"
-                "assert.throws(() => buildSafeAnchor('x', 'javascript:alert(1)'));\n"
-                "console.log('OK');\n"
-            ),
-        },
-        "reference_code": (
-            "function escapeHtml(text) {\n"
-            "  return String(text)\n"
-            "    .replace(/&/g, '&amp;')\n"
-            "    .replace(/</g, '&lt;')\n"
-            "    .replace(/>/g, '&gt;')\n"
-            "    .replace(/\"/g, '&quot;')\n"
-            "    .replace(/'/g, '&#39;');\n"
-            "}\n"
-            "function buildSafeAnchor(label, url) {\n"
-            "  const clean = String(url || '').trim();\n"
-            "  if (!/^https?:\\/\\//i.test(clean)) throw new Error('Unsafe URL');\n"
-            "  return `<a href=\"${escapeHtml(clean)}\">${escapeHtml(label)}</a>`;\n"
-            "}\nmodule.exports = { escapeHtml, buildSafeAnchor };\n"
-        ),
-        "tests_code": (
-            "const assert = require('assert');\n"
-            "assert.strictEqual(escapeHtml('<a>'), '&lt;a&gt;');\n"
-            "assert.throws(() => buildSafeAnchor('x', 'javascript:alert(1)'));\n"
-            "console.log('OK');"
-        ),
-    },
-    {
-        "task_id": "curated_py_quoted_splitter",
-        "language": "python",
-        "style": "bugfix",
-        "target_file": "parser_fields.py",
-        "test_file": "test_parser_fields.py",
-        "test_command": "python test_parser_fields.py",
-        "prompt": (
-            "Fix split_quoted_record(line) in parser_fields.py so quoted fields containing delimiters and doubled quotes (\"\") "
-            "parse accurately as a stateful character parser, then verify with python test_parser_fields.py."
-        ),
-        "files": {
-            "parser_fields.py": "def split_quoted_record(line: str, sep: str = ',') -> list[str]:\n    return line.split(sep)\n",
-            "test_parser_fields.py": (
-                "from parser_fields import split_quoted_record\n"
-                "assert split_quoted_record('a,\"b,c\",d') == ['a', 'b,c', 'd']\n"
-                "assert split_quoted_record('\"say \"\"hi\"\"\",x') == ['say \"hi\"', 'x']\n"
-                "assert split_quoted_record('k,') == ['k', '']\n"
-                "print('OK')\n"
-            ),
-        },
-        "reference_code": (
-            "def split_quoted_record(line: str, sep: str = ',') -> list[str]:\n"
-            "    out: list[str] = []\n"
-            "    buf: list[str] = []\n"
-            "    in_quotes = False\n"
-            "    i = 0\n"
-            "    while i < len(line):\n"
-            "        ch = line[i]\n"
-            "        if ch == '\"':\n"
-            "            if in_quotes and i + 1 < len(line) and line[i + 1] == '\"':\n"
-            "                buf.append('\"')\n"
-            "                i += 1\n"
-            "            else:\n"
-            "                in_quotes = not in_quotes\n"
-            "        elif ch == sep and not in_quotes:\n"
-            "            out.append(''.join(buf))\n"
-            "            buf.clear()\n"
-            "        else:\n"
-            "            buf.append(ch)\n"
-            "        i += 1\n"
-            "    out.append(''.join(buf))\n"
-            "    return out\n"
-        ),
-        "tests_code": (
-            "assert split_quoted_record('a,\"b,c\",d') == ['a', 'b,c', 'd']\n"
-            "assert split_quoted_record('\"say \"\"hi\"\"\",x') == ['say \"hi\"', 'x']\n"
-        ),
-    },
-    {
-        "task_id": "curated_py_deep_merge",
+        "task_id": "curated_py_schema_validator",
         "language": "python",
         "style": "multifile",
-        "target_file": "cfg/merge.py",
-        "test_file": "tests/test_merge.py",
-        "test_command": "python tests/test_merge.py",
+        "target_file": "api/validator.py",
+        "test_file": "tests/test_validator.py",
+        "test_command": "python tests/test_validator.py",
         "prompt": (
-            "Explore cfg/ and tests/, fix merge_dicts(base, override) in cfg/merge.py to recursively merge nested dicts "
-            "without mutating inputs, and verify with python tests/test_merge.py."
+            "Explore api/ and tests/. Implement validate_payload(payload, rules) in api/validator.py using "
+            "ValidationError from api/errors.py to verify required fields, exact types (rejecting bool for int), "
+            "and optional min/max bounds. Verify with python tests/test_validator.py."
         ),
         "files": {
-            "cfg/__init__.py": "",
-            "cfg/merge.py": (
-                "def merge_dicts(base: dict, override: dict) -> dict:\n"
-                "    out = dict(base)\n"
-                "    out.update(override)\n"
-                "    return out\n"
+            "api/__init__.py": "",
+            "api/errors.py": "class ValidationError(ValueError):\n    pass\n",
+            "api/validator.py": (
+                "from api.errors import ValidationError\n\n"
+                "def validate_payload(payload: dict, rules: dict) -> dict:\n"
+                "    return payload\n"
             ),
-            "tests/test_merge.py": (
-                "from cfg.merge import merge_dicts\n"
-                "a = {'db': {'host': 'localhost', 'port': 5432}, 'tags': ['x']}\n"
-                "b = {'db': {'port': 6432}, 'debug': True}\n"
-                "res = merge_dicts(a, b)\n"
-                "assert res == {'db': {'host': 'localhost', 'port': 6432}, 'tags': ['x'], 'debug': True}\n"
-                "assert a['db']['port'] == 5432\n"
+            "tests/test_validator.py": (
+                "import sys, pathlib\n"
+                "sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))\n"
+                "from api.errors import ValidationError\n"
+                "from api.validator import validate_payload\n"
+                "rules = {\n"
+                "    'name': {'type': str, 'required': True},\n"
+                "    'age': {'type': int, 'required': True, 'min': 13, 'max': 120},\n"
+                "    'active': {'type': bool, 'required': False},\n"
+                "}\n"
+                "assert validate_payload({'name': 'Kabir', 'age': 18}, rules) == {'name': 'Kabir', 'age': 18}\n"
+                "for bad in ({'age': 18}, {'name': 'K', 'age': True}, {'name': 'K', 'age': 10}, {'name': 'K', 'age': 150}):\n"
+                "    try:\n"
+                "        validate_payload(bad, rules)\n"
+                "        raise AssertionError(f'Expected ValidationError for {bad}')\n"
+                "    except ValidationError:\n"
+                "        pass\n"
                 "print('OK')\n"
             ),
         },
         "reference_code": (
-            "from copy import deepcopy\n\n"
-            "def merge_dicts(base: dict, override: dict) -> dict:\n"
-            "    out = deepcopy(base)\n"
-            "    for k, v in override.items():\n"
-            "        if k in out and isinstance(out[k], dict) and isinstance(v, dict):\n"
-            "            out[k] = merge_dicts(out[k], v)\n"
-            "        else:\n"
-            "            out[k] = deepcopy(v)\n"
-            "    return out\n"
-        ),
-        "tests_code": (
-            "a = {'db': {'host': 'localhost', 'port': 5432}}\n"
-            "assert merge_dicts(a, {'db': {'port': 6432}})['db'] == {'host': 'localhost', 'port': 6432}\n"
-            "assert a['db']['port'] == 5432\n"
+            "from api.errors import ValidationError\n\n"
+            "def validate_payload(payload: dict, rules: dict) -> dict:\n"
+            "    if not isinstance(payload, dict):\n"
+            "        raise ValidationError('Payload must be a dict')\n"
+            "    for field, spec in rules.items():\n"
+            "        if field not in payload:\n"
+            "            if spec.get('required', False):\n"
+            "                raise ValidationError(f'Missing required field: {field}')\n"
+            "            continue\n"
+            "        val = payload[field]\n"
+            "        expected = spec.get('type')\n"
+            "        if expected is int and (isinstance(val, bool) or not isinstance(val, int)):\n"
+            "            raise ValidationError(f'Field {field} must be int')\n"
+            "        if expected is not None and expected is not int and not isinstance(val, expected):\n"
+            "            raise ValidationError(f'Field {field} must be {expected.__name__}')\n"
+            "        if 'min' in spec and val < spec['min']:\n"
+            "            lo = spec['min']\n"
+            "            raise ValidationError(f'Field {field} below min {lo}')\n"
+            "        if 'max' in spec and val > spec['max']:\n"
+            "            hi = spec['max']\n"
+            "            raise ValidationError(f'Field {field} above max {hi}')\n"
+            "    return payload\n"
         ),
     },
 ]
@@ -746,27 +651,46 @@ def is_valid_training_record(messages: list[dict[str, Any]], min_assistant_chars
     return str(messages[-1].get("role") or "") == "assistant"
 
 
-def _inject_realistic_bug(ref_code: str) -> str | None:
-    """Create a plausible defective copy of reference code for real traceback repair traces."""
+def _iter_realistic_bugs(ref_code: str) -> list[str]:
+    """Generate multiple plausible defective copies of reference code for sandbox-verified repair/DPO pairs."""
     has_while = "while " in ref_code
     swaps = [
         (" == ", " != "),
         ("return True", "return False"),
         ("return False", "return True"),
+        (" is None", " is not None"),
+        (" not in ", " in "),
         (".append(", ".insert(0, "),
         ("range(len(", "range(1, len("),
+        ("max(", "min("),
     ]
     if not has_while:
         swaps = [(" >= ", " > "), (" <= ", " < "), (" + 1", " - 1"), (" - 1", " + 1")] + swaps
+    candidates: list[str] = []
+    seen: set[str] = {ref_code}
     for old, new in swaps:
         if old in ref_code:
-            return ref_code.replace(old, new, 1)
+            mut = ref_code.replace(old, new, 1)
+            if mut not in seen:
+                seen.add(mut)
+                candidates.append(mut)
     lines = ref_code.splitlines()
     for idx, line in enumerate(lines):
         if line.lstrip().startswith("return ") and len(lines) >= 2:
-            lines[idx] = line[: len(line) - len(line.lstrip())] + "return None"
-            return "\n".join(lines) + ("\n" if ref_code.endswith("\n") else "")
-    return None
+            alt = lines.copy()
+            alt[idx] = line[: len(line) - len(line.lstrip())] + "return None"
+            mut = "\n".join(alt) + ("\n" if ref_code.endswith("\n") else "")
+            if mut not in seen:
+                seen.add(mut)
+                candidates.append(mut)
+            break
+    return candidates
+
+
+def _inject_realistic_bug(ref_code: str) -> str | None:
+    """Return the first plausible defective copy of reference code for repair traces."""
+    cands = _iter_realistic_bugs(ref_code)
+    return cands[0] if cands else None
 
 
 def _load_mbpp_all_splits(limit: int) -> list[dict[str, Any]]:
@@ -988,14 +912,14 @@ def _convert_swe_smith_trajectory(raw_msgs: Any) -> list[dict[str, Any]] | None:
         return seq
 
     cleaned = _materialize(chosen, user_issue)
-    while sum(len(json.dumps(m, ensure_ascii=False)) for m in cleaned) > 10500 and len(chosen) > 2:
+    while sum(len(json.dumps(m, ensure_ascii=False)) for m in cleaned) > 6800 and len(chosen) > 2:
         drop_candidates = [k for k in chosen[:-1] if not steps[k]["is_edit"]]
         if not drop_candidates:
             drop_candidates = [chosen[0]]
         chosen.remove(drop_candidates[0])
-        cleaned = _materialize(chosen, user_issue[:800])
+        cleaned = _materialize(chosen, user_issue[:700])
 
-    if sum(len(json.dumps(m, ensure_ascii=False)) for m in cleaned) > 10500:
+    if sum(len(json.dumps(m, ensure_ascii=False)) for m in cleaned) > 6800:
         return None
     if not any(m.get("role") == "assistant" and m.get("tool_calls") for m in cleaned):
         return None
@@ -1098,7 +1022,9 @@ def _load_bigcodebench_hard(limit: int) -> list[dict[str, Any]]:
         else:
             full_ref = ref
         try:
-            ast.parse(full_ref)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                ast.parse(full_ref)
         except SyntaxError:
             continue
 
@@ -1331,7 +1257,13 @@ def build_bugfix_hf_trace(prob: dict[str, Any], workspace: Path) -> tuple[bool, 
     ref = str(prob.get("reference_code") or "").strip()
     target_rel = str(prob.get("target_file") or "solution.py")
     test_rel = str(prob.get("test_file") or "test_solution.py")
-    buggy = _inject_realistic_bug(ref)
+    starter = str((prob.get("files") or {}).get(target_rel) or "").strip()
+    is_stub = (not starter) or starter.startswith("# Implement") or starter.endswith("\n    pass")
+    buggy = None
+    if not is_stub and starter != ref:
+        buggy = starter
+    if buggy is None:
+        buggy = _inject_realistic_bug(ref)
     if not buggy or buggy == ref:
         return build_direct_hf_trace(prob, workspace)
 
@@ -1668,25 +1600,66 @@ def build_dataset(
                     _append_record(rec)
                     if dpo_file is not None:
                         ref_code = str(prob.get("good_fix") or prob.get("reference_code") or "").strip()
-                        bad_code = str(prob.get("bad_fix") or "").strip() or (
-                            _inject_realistic_bug(ref_code) if ref_code else None
-                        )
+                        explicit_bad = str(prob.get("bad_fix") or "").strip()
                         target_rel = str(prob.get("target_file") or "solution.py")
-                        if ref_code and bad_code and bad_code != ref_code:
-                            (ws / target_rel).write_text(bad_code, encoding="utf-8")
+                        starter_code = str((prob.get("files") or {}).get(target_rel) or "").strip()
+                        bad_candidates: list[str] = []
+                        if explicit_bad:
+                            bad_candidates.append(explicit_bad)
+                        elif ref_code:
+                            if (
+                                starter_code
+                                and starter_code != ref_code
+                                and len(starter_code) >= 24
+                                and "NotImplementedError" not in starter_code
+                                and "pass\n" not in starter_code
+                            ):
+                                bad_candidates.append(starter_code)
+                            bad_candidates.extend(_iter_realistic_bugs(ref_code))
+                        verified_bad: str | None = None
+                        for cand in bad_candidates[:6]:
+                            if not cand or cand == ref_code:
+                                continue
+                            (ws / target_rel).write_text(cand, encoding="utf-8")
                             bad_sb = run_tests_in_workspace(ws, prob["test_command"], timeout=10)
                             if not bad_sb.passed:
-                                lang_tag = "javascript" if str(prob["language"]).lower() in {"javascript", "js", "node"} else "python"
+                                verified_bad = cand
+                                break
+                        if ref_code and verified_bad:
+                            lang_tag = "javascript" if str(prob["language"]).lower() in {"javascript", "js", "node"} else "python"
+                            is_tool_pair = prob.get("style") != "direct_no_tools" and not mock
+                            if is_tool_pair:
+                                good_call = json.dumps({"path": target_rel, "content": ref_code}, ensure_ascii=False)
+                                bad_call = json.dumps({"path": target_rel, "content": verified_bad}, ensure_ascii=False)
+                                chosen_txt = f"[TOOL_CALLS]write_file[ARGS]{good_call}</s>"
+                                rejected_txt = f"[TOOL_CALLS]write_file[ARGS]{bad_call}</s>"
                                 pair = {
                                     "task_id": tid,
                                     "language": lang_tag,
+                                    "use_tools": True,
+                                    "prompt": [
+                                        {"role": "system", "content": VARMAAN_SYSTEM_PROMPT},
+                                        {"role": "user", "content": f"TASK:\n{prob['prompt']}\n\nTarget file: `{target_rel}`\nApply the passing implementation using `write_file`."},
+                                    ],
+                                    "chosen": [{"role": "assistant", "content": chosen_txt}],
+                                    "rejected": [{"role": "assistant", "content": rejected_txt}],
+                                }
+                            else:
+                                chosen_txt = f"```{lang_tag}\n{ref_code}\n```"
+                                rejected_txt = f"```{lang_tag}\n{verified_bad}\n```"
+                                pair = {
+                                    "task_id": tid,
+                                    "language": lang_tag,
+                                    "use_tools": False,
                                     "prompt": [
                                         {"role": "system", "content": f"You are a precise {lang_tag} software engineer."},
                                         {"role": "user", "content": f"{prob['prompt']}\n\nOutput ONLY one valid ```{lang_tag} code block containing the complete working implementation."},
                                     ],
-                                    "chosen": [{"role": "assistant", "content": f"```{lang_tag}\n{ref_code}\n```"}],
-                                    "rejected": [{"role": "assistant", "content": f"```{lang_tag}\n{bad_code}\n```"}],
+                                    "chosen": [{"role": "assistant", "content": chosen_txt}],
+                                    "rejected": [{"role": "assistant", "content": rejected_txt}],
                                 }
+                            # Match validate_dpo_dataset() so emitted pairs always carry a diff inside DPO's token window.
+                            if chosen_txt[:1800] != rejected_txt[:1800]:
                                 raw_pair = json.dumps(pair, ensure_ascii=False)
                                 pair_digest = hashlib.sha256(raw_pair.encode("utf-8")).hexdigest()
                                 if pair_digest not in seen_dpo_hashes:
