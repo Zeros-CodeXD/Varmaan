@@ -2,17 +2,18 @@
 
 Large model binaries (`*.safetensors`, `*.gguf`, `*.bin`) are intentionally excluded by `.gitignore` so the repository clones quickly.
 
-### 1. Download Trained `v19 SFT+DPO` Weights Directly From Kaggle (Available Now)
+### 1. Download From Hugging Face (Recommended)
+Public LoRA adapter, tokenizer, `Modelfile`, and Apache-2.0 `LICENSE`: **[`ZerosCODEXD/varmaan-24b-v1-lora`](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora)**
+```bash
+pip install -e ".[download]"
+python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b
+```
+
+### 2. Or Download From the Kaggle Mirror (`v19 SFT+DPO`)
 Requires Kaggle CLI credentials (`~/.kaggle/kaggle.json`):
 ```bash
 pip install kaggle
 python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
-```
-
-### 2. Publish to Hugging Face Hub
-```bash
-pip install -e ".[download]"
-python scripts/publish_hf.py --repo <your-hf-username>/varmaan-24b-v1-lora --kaggle zerosg5/varmaan-devstral-dpo-only
 ```
 
 ### 3. Manual GGUF / Modelfile Setup
