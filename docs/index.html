@@ -175,6 +175,7 @@
         </p>
         <div class="cta-row">
           <a class="btn btn-primary" href="#quickstart">Install &amp; Run</a>
+          <a class="btn btn-ghost" href="https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora" target="_blank" rel="noopener noreferrer">Hugging Face ↗</a>
           <a class="btn btn-ghost" id="modelCardLink" href="https://github.com/Zeros-CodeXD/Varmaan/blob/main/MODEL_CARD.md" target="_blank" rel="noopener noreferrer">Model Card</a>
           <a class="btn btn-ghost" id="weightsLink" href="https://github.com/Zeros-CodeXD/Varmaan/blob/main/weights/README.md" target="_blank" rel="noopener noreferrer">Get Weights</a>
         </div>
@@ -301,7 +302,7 @@
   <script>
     const SNIPPETS = {
       install: `git clone https://github.com/Zeros-CodeXD/Varmaan.git\ncd Varmaan && pip install -e .\n\n# Run the agent CLI on any repository\nvarmaan --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q"`,
-      weights: `# Pull trained v19 SFT+DPO weights directly from Kaggle output:\npython scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
+      weights: `# Pull v19 SFT+DPO weights directly from Hugging Face:\npip install -e ".[download]"\npython scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
       web: `varmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
       api: `from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent\n\nclient = OpenAICompatClient(base_url="http://127.0.0.1:11434/v1", model="varmaan-24b")\nagent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)\nresult = agent.run("Fix failing cache eviction tests", verify_command="pytest -q")`
     };
