@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_KAGGLE_KERNEL = "zerosg5/varmaan-devstral-dpo-only"
+DEFAULT_HF_REPO = "ZerosCODEXD/varmaan-24b-v1-lora"
 DEFAULT_OUT = ROOT_DIR / "weights" / "varmaan-24b"
 TEMPLATE_PATH = ROOT_DIR / "weights" / "Modelfile.template"
 
@@ -75,7 +76,7 @@ def download_from_hf(repo_id: str, out_dir: Path, revision: str = "main", token:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Download trained Varmaan weights from Kaggle or Hugging Face Hub")
     parser.add_argument("--kaggle", nargs="?", const=DEFAULT_KAGGLE_KERNEL, default=None, help=f"Kaggle kernel slug (default: {DEFAULT_KAGGLE_KERNEL})")
-    parser.add_argument("--repo", default=None, help="Hugging Face model repo ID (optional alternative to --kaggle)")
+    parser.add_argument("--repo", default=None, help=f"Hugging Face model repo ID (e.g. {DEFAULT_HF_REPO})")
     parser.add_argument("--revision", default="main", help="HF branch, tag, or commit hash")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="Target directory under weights/")
     parser.add_argument("--ollama-name", default=None, help="Optional: immediately run `ollama create <name> -f Modelfile`")
