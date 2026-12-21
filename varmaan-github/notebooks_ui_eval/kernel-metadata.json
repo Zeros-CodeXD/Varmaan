@@ -1,0 +1,15 @@
+{
+  "id": "zerosg5/varmaan-ui-arena-eval",
+  "title": "Varmaan UI Arena Eval",
+  "code_file": "Varmaan_UI_Arena_Eval.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": ["zerosg5/varmaan-code"],
+  "competition_sources": [],
+  "kernel_sources": ["zerosg5/varmaan-devstral-v20-ui"],
+  "model_sources": []
+}

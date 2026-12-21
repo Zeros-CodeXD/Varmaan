@@ -1,0 +1,5 @@
+# Core runtime (varmaan_agent, studio_server, web_tools, benchmarks) uses Python >=3.11 stdlib with zero third-party packages.
+# Install optional weight downloader support:
+#   pip install huggingface_hub>=0.24.0
+# Install full GPU SFT/GRPO training & evaluation stack:
+#   pip install -r requirements.cloud.txt

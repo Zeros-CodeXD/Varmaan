@@ -1,0 +1,11 @@
+# Cloud GPU dependencies for Kaggle T4 x2 / Colab (Local CLI needs zero pip packages)
+torch>=2.4.0
+transformers>=4.51.0
+datasets>=3.2.0
+accelerate>=1.3.0
+bitsandbytes>=0.45.0
+peft>=0.14.0
+trl>=0.15.0
+huggingface_hub>=0.28.0
+sentencepiece>=0.2.0
+protobuf>=5.29.0
