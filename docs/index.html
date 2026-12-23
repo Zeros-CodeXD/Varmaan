@@ -302,7 +302,7 @@
   <script>
     const SNIPPETS = {
       install: `git clone https://github.com/Zeros-CodeXD/Varmaan.git\ncd Varmaan && pip install -e .\n\n# Run the agent CLI on any repository\nvarmaan --repo /path/to/repo --task "Fix failing tests" --verify "pytest -q"`,
-      weights: `# Pull v19 SFT+DPO weights directly from Hugging Face:\npip install -e ".[download]"\npython scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b\n\nollama run varmaan-24b`,
+      weights: `# Run Varmaan-24B Q4_K_M GGUF (13.35 GiB) in 1 command:\nollama run hf.co/ZerosCODEXD/varmaan-24b-v1-gguf:Q4_K_M\n\n# Or download & register local tag:\npip install -e ".[download]"\npython scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-gguf --ollama-name varmaan-24b`,
       web: `varmaan --repo /path/to/project \\\n  --task "Fix API pagination bug and verify docs" \\\n  --verify "pytest -q" --web`,
       api: `from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent\n\nclient = OpenAICompatClient(base_url="http://127.0.0.1:11434/v1", model="varmaan-24b")\nagent = VarmaanAgent("/path/to/repo", client.chat, allow_web=True)\nresult = agent.run("Fix failing cache eviction tests", verify_command="pytest -q")`
     };
