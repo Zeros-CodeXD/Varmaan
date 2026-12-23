@@ -62,14 +62,32 @@ Recorded from `zerosg5/varmaan-swe-bench-lite-and-humaneval-benchmark` (v8, fixe
 
 ## Quickstart
 
-### 1. Download Weights & Run Locally with Ollama
+- **Standalone `Q4_K_M` GGUF (`13.35 GiB`, 1-command Ollama):** [`ZerosCODEXD/varmaan-24b-v1-gguf`](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-gguf)
+- **LoRA Adapter (`705 MiB` safetensors + `352.5 MiB` f16 LoRA GGUF):** [`ZerosCODEXD/varmaan-24b-v1-lora`](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora)
+
+### 1. Run in 1 Command with Ollama (`Q4_K_M` GGUF)
 ```bash
-pip install -e ".[download]"
-python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b
-ollama run varmaan-24b
+ollama run hf.co/ZerosCODEXD/varmaan-24b-v1-gguf:Q4_K_M
+```
+
+### 2. Load the LoRA Adapter with Python (`transformers` + `peft`)
+Requires ~16–24 GB VRAM in 4-bit (e.g., RTX 3090/4090, A100, or Kaggle `T4 x2`):
+```python
+import torch
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
+
+base_id = "mistralai/Devstral-Small-2507"
+lora_id = "ZerosCODEXD/varmaan-24b-v1-lora"
+
+tok = AutoTokenizer.from_pretrained(lora_id)
+bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16)
+base = AutoModelForCausalLM.from_pretrained(base_id, quantization_config=bnb, device_map="auto")
+model = PeftModel.from_pretrained(base, lora_id)
 ```
 
 ### 2. Python & OpenAI-Compatible API (`Ollama` / `vLLM` / `llama.cpp`)
+After serving a merged build (or any compatible `Devstral-Small-2507` endpoint):
 ```python
 from varmaan_agent.agent import OpenAICompatClient, VarmaanAgent
 

@@ -57,24 +57,35 @@ print(result.success, result.final_message)
 
 ## Downloading Released Weights (`v19 SFT+DPO`)
 
-Large weight binaries (`*.safetensors`, `*.gguf`) are excluded from git by `.gitignore` and published publicly on **[Hugging Face (`ZerosCODEXD/varmaan-24b-v1-lora`)](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora)** (with Kaggle mirror `zerosg5/varmaan-devstral-dpo-only`).
+Standalone merged **GGUF (`Q4_K_M`, `13.35 GiB`)** and **LoRA adapter (`705 MiB` safetensors + `352.5 MiB` f16 LoRA GGUF)** are published publicly on Hugging Face:
+- **Standalone GGUF (Ollama / llama.cpp):** **[`ZerosCODEXD/varmaan-24b-v1-gguf`](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-gguf)**
+- **LoRA Adapter (`transformers` + `peft` / `llama.cpp --lora`):** **[`ZerosCODEXD/varmaan-24b-v1-lora`](https://huggingface.co/ZerosCODEXD/varmaan-24b-v1-lora)** (Kaggle mirror: `zerosg5/varmaan-devstral-dpo-only`)
 
-### Option 1 — Download From Hugging Face (Recommended)
+### Option 1 — Run Locally in 1 Command with Ollama (Recommended)
+Requires ~16–18 GB RAM/VRAM (`Q4_K_M`, `13.35 GiB`):
+```bash
+ollama run hf.co/ZerosCODEXD/varmaan-24b-v1-gguf:Q4_K_M
+```
+Or download with `download_model.py` and register the `varmaan-24b` tag with the bundled `Modelfile`:
 ```bash
 pip install -e ".[download]"
-python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora --ollama-name varmaan-24b
+python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-gguf --ollama-name varmaan-24b
 ```
 
-### Option 2 — Download From Kaggle Output Mirror
-```bash
-pip install kaggle
-python scripts/download_model.py --kaggle zerosg5/varmaan-devstral-dpo-only --ollama-name varmaan-24b
-```
+### Option 2 — Load the LoRA Adapter with `transformers` + `peft`
+Requires a CUDA GPU (~16–24 GB VRAM in 4-bit, e.g., RTX 3090/4090, A100, or Kaggle `T4 x2`):
+```python
+import torch
+from peft import PeftModel
+from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-Or download without auto-creating the Ollama tag:
-```bash
-python scripts/download_model.py --repo ZerosCODEXD/varmaan-24b-v1-lora
-cd weights/varmaan-24b && ollama create varmaan-24b -f Modelfile && ollama run varmaan-24b
+base_id = "mistralai/Devstral-Small-2507"
+lora_id = "ZerosCODEXD/varmaan-24b-v1-lora"
+
+tok = AutoTokenizer.from_pretrained(lora_id)
+bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_compute_dtype=torch.float16)
+base = AutoModelForCausalLM.from_pretrained(base_id, quantization_config=bnb, device_map="auto")
+model = PeftModel.from_pretrained(base, lora_id)
 ```
 
 To publish the adapter bundle (plus `MODEL_CARD.md` as Hugging Face `README.md`) to your own Hugging Face repo:
