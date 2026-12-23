@@ -73,13 +73,26 @@ def download_from_hf(repo_id: str, out_dir: Path, revision: str = "main", token:
     return out_dir
 
 
+def _missing_local_gguf(modelfile: Path) -> str | None:
+    """Return the referenced local .gguf path if Modelfile points to a file missing from disk."""
+    for line in modelfile.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if s.upper().startswith("FROM "):
+            ref = s[5:].strip().strip('"').strip("'")
+            if ref.lower().endswith(".gguf"):
+                candidate = (modelfile.parent / ref).resolve() if not Path(ref).is_absolute() else Path(ref)
+                if not candidate.is_file():
+                    return ref
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Download trained Varmaan weights from Kaggle or Hugging Face Hub")
     parser.add_argument("--kaggle", nargs="?", const=DEFAULT_KAGGLE_KERNEL, default=None, help=f"Kaggle kernel slug (default: {DEFAULT_KAGGLE_KERNEL})")
     parser.add_argument("--repo", default=None, help=f"Hugging Face model repo ID (e.g. {DEFAULT_HF_REPO})")
     parser.add_argument("--revision", default="main", help="HF branch, tag, or commit hash")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="Target directory under weights/")
-    parser.add_argument("--ollama-name", default=None, help="Optional: immediately run `ollama create <name> -f Modelfile`")
+    parser.add_argument("--ollama-name", default=None, help="Optional: immediately run `ollama create <name> -f Modelfile` (requires a GGUF binary)")
     args = parser.parse_args(argv)
 
     if not args.kaggle and not args.repo:
@@ -94,14 +107,29 @@ def main(argv: list[str] | None = None) -> int:
         source_label = f"kaggle:{args.kaggle}"
 
     modelfile = write_modelfile(out_dir)
+    missing_gguf = _missing_local_gguf(modelfile)
+    has_adapter = any(out_dir.rglob("adapter_model.safetensors"))
     print(f"Downloaded {source_label} -> {out_dir}")
     print(f"Ollama Modelfile ready: {modelfile}")
 
     if args.ollama_name:
+        if missing_gguf:
+            raise RuntimeError(
+                f"Cannot run `ollama create`: Modelfile references '{missing_gguf}', which is not present in {modelfile.parent}.\n"
+                "This download contains the LoRA adapter only (`adapter_model.safetensors`), not a merged GGUF.\n"
+                "Load it with `transformers` + `peft` on top of `mistralai/Devstral-Small-2507`, or drop the merged GGUF into this folder first."
+            )
         if not shutil.which("ollama"):
             raise RuntimeError("`ollama` binary not found in PATH.")
         subprocess.run(["ollama", "create", args.ollama_name, "-f", str(modelfile)], cwd=modelfile.parent, check=True)
         print(f"Created Ollama model: {args.ollama_name}")
+    elif missing_gguf and has_adapter:
+        print(
+            "Note: This bundle contains the LoRA adapter (`adapter_model.safetensors`) only — "
+            f"`{missing_gguf}` is not included.\n"
+            "Load it in Python with `transformers` + `peft` on top of `mistralai/Devstral-Small-2507`, "
+            "or place a merged `.gguf` here before running `ollama create`."
+        )
     else:
         print(f"Next: cd \"{modelfile.parent}\" && ollama create varmaan-24b -f Modelfile && ollama run varmaan-24b")
     return 0
